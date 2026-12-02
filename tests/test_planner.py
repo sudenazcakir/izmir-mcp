@@ -274,3 +274,11 @@ async def test_line_seen_ambiguous_earlier_is_not_trusted_later(schedules, buca_
     buca_konak_buses["40035"][:] = [_bus("777", "BUCA - KONAK", 6, 2, 2)]
     r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
     assert all(o.line != "777" for o in r.options)
+
+
+async def test_bus_seen_reaching_destination_first_is_dropped(schedules, buca_konak_buses):
+    # Adı "KONAK" ile bitiyor ama canlı veri bu otobüsün Konak'a başlangıç durağından önce vardığını gösteriyor
+    buca_konak_buses["40035"].append(_bus("888", "TINAZTEPE - KONAK", 9, 8))
+    buca_konak_buses["10036"].append(_bus("888", "TINAZTEPE - KONAK", 9, 2))
+    r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
+    assert all(o.line != "888" for o in r.options)

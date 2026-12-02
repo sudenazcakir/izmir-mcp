@@ -307,6 +307,8 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
             ride_stops = None
             # bu durağı geçtikten sonra varış tarafında ilk uğrayacağı durak (uç kümeleri kesişebilir)
             after = min((x for x in at_dest.get(key, []) if x[0] > rem), default=None, key=lambda x: x[0])
+            if after is None and any(x[0] < rem for x in at_dest.get(key, [])):
+                continue  # canlı veri: bu otobüs varış tarafından binilecek duraktan ÖNCE geçiyor, yani ters yönde
             if after is not None:
                 ride_stops, alight_stop = after[0] - rem, after[1]
                 alight = alight_stop.get("name")
