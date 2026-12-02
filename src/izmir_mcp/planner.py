@@ -88,9 +88,8 @@ def _nearest(items, pt: TripPoint):
 METRO_TARIFF = {5: 2, 6: 3}  # Cumartesi -> 2, Pazar -> 3, diğer günler 1 (hafta içi)
 
 
-def _metro_headway(rows: list[dict], now: datetime) -> tuple[float | None, datetime | None]:
-    """(sıklık dk, servis kapalıysa ilk seferin zamanı)."""
-    day = _service_day(now)
+def _metro_spans(rows: list[dict], day: datetime) -> list[tuple[datetime, datetime, float]]:
+    """O servis gününün tarifesi (hafta içi / Cumartesi / Pazar) için (başlangıç, bitiş, sıklık) aralıkları."""
     tariff = METRO_TARIFF.get(day.weekday(), 1)
     spans = []
     for r in rows:
@@ -103,18 +102,26 @@ def _metro_headway(rows: list[dict], now: datetime) -> tuple[float | None, datet
         if end <= start:
             end += timedelta(days=1)
         spans.append((start, end, float(r["Aralik"])))
+    return sorted(spans)
+
+
+def _metro_headway(rows: list[dict], now: datetime) -> tuple[float | None, datetime | None]:
+    """(sıklık dk, servis kapalıysa sıradaki seferin zamanı)."""
+    day = _service_day(now)
+    spans = _metro_spans(rows, day)
     if not spans:
         return None, None
-    spans.sort()
     for start, end, gap in spans:
         if start <= now < end:
             return gap, None
     upcoming = next((sp for sp in spans if sp[0] > now), None)
     if upcoming is not None:  # ilk seferden önce ya da iki tarife aralığı arasındaki boşlukta
         return upcoming[2], upcoming[0]
-    # günün son seferi geçti: yarının ilk seferi (yarın farklı tarife olabilir, ilk aralık yaklaşık)
-    nxt = _service_day(now + timedelta(days=1))
-    return spans[0][2], _at(nxt, (spans[0][0].hour, spans[0][0].minute))
+    # günün son seferi geçti: ertesi servis gününün kendi tarifesindeki ilk sefer (Cumartesi -> Pazar gibi)
+    nxt = _metro_spans(rows, day + timedelta(days=1))
+    if nxt:
+        return nxt[0][2], nxt[0][0]
+    return spans[0][2], spans[0][0] + timedelta(days=1)
 
 
 async def metro_option(o: TripPoint, d: TripPoint, now: datetime) -> TripOption | None:
@@ -219,6 +226,10 @@ async def ferry_option(o: TripPoint, d: TripPoint, now: datetime) -> TripOption 
 # ---------------------------------------------------------------- otobüs (ESHOT canlı)
 
 
+# İki yönü aynı adla görülen hatlar (süreç boyunca hatırlanır): bu hatlarda adın "nereye" kısmına güvenilmez.
+_AMBIGUOUS_LINES: set[str] = set()
+
+
 def _to_part(line_name: str) -> str:
     """'TINAZTEPE - KONAK' -> 'konak'.
 
@@ -269,13 +280,13 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
         dest_side = []
     tokens = _dest_tokens(d)
     # aynı otobüs varış tarafındaki bir durağa da yaklaşıyor mu: bus_id -> en küçük kalan durak ve durak
-    at_dest: dict[tuple, tuple[int, dict]] = {}
+    at_dest: dict[tuple, list[tuple[int, dict]]] = {}
     for stop, buses in dest_side:
         for b in buses:
             key = (b.get("OtobusId"), str(b.get("HatNumarasi")))
             rem = int(b.get("KalanDurakSayisi") or 0)
-            if key[0] is not None and (key not in at_dest or rem < at_dest[key][0]):
-                at_dest[key] = (rem, stop)
+            if key[0] is not None:
+                at_dest.setdefault(key, []).append((rem, stop))
 
     # Hat adı yöne göre değişmiyorsa (iki yön aynı adla görünüyorsa) adın "nereye" kısmı yön söylemez.
     names_by_line: dict[str, dict[str, set]] = {}
@@ -283,7 +294,8 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
         for b in buses:
             nm = norm(b.get("HatAdi"))
             names_by_line.setdefault(str(b.get("HatNumarasi")), {}).setdefault(nm, set()).add(b.get("HattinYonu"))
-    ambiguous = {ln for ln, names in names_by_line.items() if any(len(dirs) > 1 for dirs in names.values())}
+    _AMBIGUOUS_LINES.update(ln for ln, names in names_by_line.items() if any(len(dirs) > 1 for dirs in names.values()))
+    ambiguous = _AMBIGUOUS_LINES
 
     best: dict[str, TripOption] = {}
     for stop, buses in origin_side:
@@ -293,8 +305,10 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
             rem = int(b.get("KalanDurakSayisi") or 0)
             key = (b.get("OtobusId"), line)
             ride_stops = None
-            if key in at_dest and at_dest[key][0] > rem:
-                ride_stops, alight_stop = at_dest[key][0] - rem, at_dest[key][1]
+            # bu durağı geçtikten sonra varış tarafında ilk uğrayacağı durak (uç kümeleri kesişebilir)
+            after = min((x for x in at_dest.get(key, []) if x[0] > rem), default=None, key=lambda x: x[0])
+            if after is not None:
+                ride_stops, alight_stop = after[0] - rem, after[1]
                 alight = alight_stop.get("name")
                 walk_from = walk_min((alight_stop.get("distance_m") or 0) / 1000)
                 ride = round(ride_stops * s.avg_minutes_per_stop)

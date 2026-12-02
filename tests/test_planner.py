@@ -12,6 +12,8 @@ from izmir_mcp.sources import eshot
 WED_EVENING = datetime(2026, 12, 2, 20, 24, tzinfo=IZMIR_TZ)  # Çarşamba akşamı
 
 METRO_HEADWAYS = [
+    {"TarifeId": 2, "BaslangicSaati": "06:00:00", "BitisSaati": "20:00:00", "Aralik": 6},
+    {"TarifeId": 2, "BaslangicSaati": "20:00:00", "BitisSaati": "00:20:00", "Aralik": 10},
     {"TarifeId": 1, "BaslangicSaati": "06:00:00", "BitisSaati": "06:30:00", "Aralik": 7.5},
     {"TarifeId": 1, "BaslangicSaati": "06:30:00", "BitisSaati": "20:00:00", "Aralik": 5},
     {"TarifeId": 1, "BaslangicSaati": "20:00:00", "BitisSaati": "00:20:00", "Aralik": 10},
@@ -142,6 +144,9 @@ def buca_konak_buses(monkeypatch):
 
     monkeypatch.setattr(eshot, "nearby_stops", nearby)
     monkeypatch.setattr(eshot, "approaching_buses", approaching)
+    planner._AMBIGUOUS_LINES.clear()
+    yield arrivals
+    planner._AMBIGUOUS_LINES.clear()
 
 
 async def test_buca_konak_bus_lines(schedules, buca_konak_buses):
@@ -249,3 +254,23 @@ async def test_metro_gap_between_spans_uses_next_span(fake, no_buses):
     r = await plan_transit_trip("Bornova", "Konak", now=datetime(2026, 12, 2, 10, 15, tzinfo=IZMIR_TZ))
     m = next(o for o in r.options if o.mode == "metro")
     assert m.departure_times == ["10:30"] and m.wait_min == 15
+
+
+async def test_metro_after_saturday_last_train_uses_sunday_timetable(schedules, no_buses):
+    r = await plan_transit_trip("Bornova", "Konak", now=datetime(2026, 12, 6, 2, 0, tzinfo=IZMIR_TZ))  # Pazar 02:00
+    m = next(o for o in r.options if o.mode == "metro")
+    assert m.departure_times == ["06:00"] and m.headway_min == 7.5  # Pazar tarifesi (3), Cumartesi'nin değil
+
+
+async def test_overlapping_stop_sets_use_next_destination_stop(schedules, buca_konak_buses):
+    # Otobüs 3 önce başlangıç durağından (2 durak kala) geçiyor; varış tarafında hem o durak hem 12 durak sonrası var
+    buca_konak_buses["10036"].append(_bus("555", "BUCA - HALKAPINAR", 3, 2))
+    r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
+    assert next(o for o in r.options if o.line == "555").stops == 10
+
+
+async def test_line_seen_ambiguous_earlier_is_not_trusted_later(schedules, buca_konak_buses):
+    await plan_transit_trip("Buca", "Konak", now=WED_EVENING)  # 777 iki yönde aynı adla görüldü
+    buca_konak_buses["40035"][:] = [_bus("777", "BUCA - KONAK", 6, 2, 2)]
+    r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
+    assert all(o.line != "777" for o in r.options)
