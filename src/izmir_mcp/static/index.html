@@ -443,7 +443,8 @@
   const fill = (k, vars) => t(k).replace(/\{(\w+)\}/g, (_, v) => vars[v]);
   const MODE_ICON = { metro: "🚇", izban: "🚆", ferry: "⛴️", bus: "🚌", walk: "🚶" };
   function tripOptions(opts) {
-    if (!Array.isArray(opts) || !opts.length) return "";
+    // Yalnız yürüme varsa toplu taşıma hesaplanamamıştır: "en hızlı" diye gösterme, Google Haritalar düğmesi yeter.
+    if (!Array.isArray(opts) || !opts.some(o => o && o.mode !== "walk")) return "";
     const rows = opts.filter(o => o && MODE_ICON[o.mode] && num(o.total_min)).slice(0, 5).map((o, i) => {
       const name = o.mode === "walk" ? t("walkIt")
         : o.mode === "bus" ? t("busMode") + (str(o.line) ? " " + o.line : "")
