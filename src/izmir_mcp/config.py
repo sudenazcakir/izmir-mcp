@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     avg_minutes_per_stop: float = 1.5
     avg_bus_speed_kmh: float = 18.0
     road_factor: float = 1.3  # kuş uçuşu mesafeyi yol mesafesine çeviren katsayı
+    walk_speed_kmh: float = 4.8
+    metro_minutes_per_station: float = 2.0  # Evka 3 - Fahrettin Altay (16 ara) ~33 dk
+    trip_time_budget_seconds: float = 12.0  # plan_transit_trip'in bir kaynağı bekleyeceği en uzun süre
 
     redis_url: str | None = None
     mcp_api_key_required: bool = False

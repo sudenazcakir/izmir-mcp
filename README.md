@@ -13,6 +13,7 @@ Claude API araçlarımızı çağırarak cevaplar. Yaşar Üniversitesi, Güz 20
 | Araç | Ne yapar | Kaynak |
 |---|---|---|
 | `get_stop_arrivals(stop, limit=8)` | Durağa yaklaşan otobüsler ve **tahmini** varış dakikası. `stop` durak numarası (`40010`) ya da ad (`Bornova Metro`) olabilir. | ESHOT canlı, İBB CBS yakın duraklar |
+| `plan_transit_trip(origin, destination, origin_lat?, origin_lon?)` | İki yer arasında **aktarmasız** Metro, İZBAN, vapur ve otobüs seçenekleri; yürüme + bekleme + yolculuk süresiyle en hızlısı başta, sıradaki kalkış saatleri ve Google Haritalar bağlantısı (aktarmalı rotalar için). | Metro/İZBAN/İZDENİZ tarifeleri, ESHOT canlı |
 | `find_pharmacies(district, on_duty=True, limit=5, lat?, lon?)` | İlçedeki nöbetçi (ya da tüm) eczaneler, ilçe merkezine uzaklığa göre sıralı. | İzmir Eczacı Odası / İBB |
 | `get_air_quality(district, lat?, lon?, hours=12)` | Şu anki Avrupa Hava Kalitesi İndeksi ve düzeyi, kirletici değerleri, önümüzdeki saatlerin tahmini ve en yakın belediye istasyonunun son günlük ölçümü. | Open-Meteo Air Quality (model, saatlik), İBB hava kalitesi istasyonları (ölçüm, günlük) |
 | `get_announcements(line?, include_upcoming=True, limit=20)` | ESHOT hat duyuruları (geçici güzergah değişikliği gibi tarihli duyurular, aktif ve ileri tarihli) ve hattın kalıcı notları. Hat verilmezse tüm güncel duyurular, aynı duyuru tek kayıtta birleşik. | ESHOT hat duyuruları CSV'si (openfiles), ESHOT HatlariGetir |
@@ -25,6 +26,15 @@ istisna fırlatmaz, açıklamalı bir hata nesnesi döndürür; böylece Claude 
 **Varış süresi nasıl hesaplanıyor?** ESHOT dakika vermiyor, sadece kalan durak sayısı ve otobüsün konumunu
 veriyor. Tahmin = (kalan durak × 1,5 dk + otobüsün durağa yol mesafesi ÷ 18 km/sa) / 2. Katsayılar
 `.env` içinden ayarlanabilir.
+
+**Rota planı nasıl hesaplanıyor?** Uçlar ilçe, istasyon, iskele ya da durak adından koordinata çevrilir.
+Metro, İZBAN ve vapur için uçlara 1,5 km'den yakın istasyon/iskele aranır; bu üç sistemde canlı veri yok:
+Metro'da tarifedeki sefer sıklığı (bekleme = yarım aralık) ve istasyon başına ~2 dk, İZBAN ve vapurda iki nokta
+arasındaki gerçek kalkış/varış saatleri kullanılır (vapurda iptal seferler atlanır). Otobüs için başlangıca yakın
+duraklara yaklaşan ESHOT otobüslerine bakılır: aynı otobüs varış tarafındaki bir durağa da yaklaşıyorsa yolculuk
+kalan durak farkından, yoksa hat adı varış yönünü gösteriyorsa (ör. `TINAZTEPE - KONAK`) mesafeden hesaplanır.
+ESHOT çökerse otobüs seçenekleri düşer, sonuçta `unavailable: ["ESHOT"]` yazar ve raylı/vapur seçenekleri yine verilir.
+Her kaynak en fazla 12 sn beklenir. Aktarmalı rotalar şimdilik yok; onlar için Google Haritalar bağlantısı.
 
 **Durak adı nasıl bulunuyor?** Önce veritabanındaki `stops` tablosuna bakılır. Tablo boşsa ya da
 veritabanı yoksa, addaki metro/İZBAN istasyonu, iskele ya da ilçe adının koordinatı bulunur ve o noktaya
@@ -177,9 +187,10 @@ src/izmir_mcp/
   web.py               web uygulaması: sohbet sayfası + /api/chat + /mcp + /health
   static/index.html    sohbet sayfası
   tools.py             araçların iş mantığı
+  planner.py           plan_transit_trip: aktarmasız Metro/İZBAN/vapur/otobüs seçenekleri
   models.py            ortak Pydantic modelleri (Arrival, Pharmacy, AirReading, Meta, SourceError…)
   http.py, cache.py    zaman aşımı + tekrar deneme; iki katmanlı önbellek (bellek + REDIS_URL varsa Upstash Redis), son iyi değer
-  sources/             kaynak başına adaptör (eshot, pharmacy, transit_static, air, announcements)
+  sources/             kaynak başına adaptör (eshot, pharmacy, transit_static, schedules, air, announcements, weather)
   breaker.py           kaynak başına devre kesici (get_source_status bunu raporlar)
   districts.py         30 ilçe ve merkez koordinatı
   ingest.py            gece yükleme işinin mantığı

@@ -241,6 +241,40 @@ class TransitDirections(BaseModel):
     error: SourceError | None = None
 
 
+class TripOption(BaseModel):
+    """Tek bir aktarmasız yolculuk seçeneği: yürü -> bin -> in -> yürü."""
+
+    mode: str = Field(description="metro | izban | ferry | bus | walk")
+    title: str = Field(description="Kısa özet, ör. 'Metro: Bornova → Konak'")
+    line: str | None = Field(default=None, description="Otobüs hat numarası (yalnız bus)")
+    line_name: str | None = Field(default=None, description="Hat adı ya da yön, ör. 'Fahrettin Altay yönü'")
+    board: str | None = Field(default=None, description="Binilecek istasyon / iskele / durak")
+    alight: str | None = Field(default=None, description="İnilecek istasyon / iskele / durak")
+    walk_to_min: int = Field(default=0, description="Başlangıçtan binilecek yere yürüme (dk, tahmini)")
+    wait_min: int | None = Field(default=None, description="Binilecek yerde bekleme (dk)")
+    ride_min: int | None = Field(default=None, description="Araçta geçen süre (dk)")
+    walk_from_min: int = Field(default=0, description="İnilen yerden varışa yürüme (dk, tahmini)")
+    total_min: int = Field(description="Şimdiden varışa toplam tahmini süre (dk)")
+    departs_in_min: int | None = Field(
+        default=None, description="Sıradaki aracın binilecek yere gelmesine/kalkmasına kalan süre (dk)")
+    departure_times: list[str] = Field(
+        default_factory=list, description="Yetişilebilecek sıradaki kalkış saatleri (HH:MM, İzmir saati)")
+    headway_min: float | None = Field(default=None, description="Sefer sıklığı (dk), yalnız metro")
+    stops: int | None = Field(default=None, description="Gidilecek istasyon/durak sayısı")
+    data: str = Field(description="'canlı' (ESHOT anlık), 'tarife' (sefer saatleri) ya da 'tahmin' (mesafeden)")
+    note: str | None = None
+
+
+class TransitPlan(TransitDirections):
+    """plan_transit_trip sonucu: yol tarifinin uçları + hesaplanmış aktarmasız seçenekler (en hızlısı başta)."""
+
+    now: str | None = Field(default=None, description="Hesaplamanın yapıldığı İzmir saati (HH:MM)")
+    options: list[TripOption] = Field(
+        default_factory=list, description="Aktarmasız seçenekler, toplam süreye göre sıralı (ilk = önerilen)")
+    unavailable: list[str] = Field(
+        default_factory=list, description="Şu an veri alınamayan kaynaklar (ör. 'ESHOT'); bu seçenekler eksik")
+
+
 class WeatherNow(BaseModel):
     temperature_c: float | None = None
     feels_like_c: float | None = None

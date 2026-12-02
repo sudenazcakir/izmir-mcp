@@ -322,19 +322,43 @@ TRIP = {
     "straight_km": 8.7,
     "nearby_stations": [{"system": "metro", "name": "Bornova", "distance_km": 0.0, "end": "origin"}],
     "maps_url": "https://www.google.com/maps/dir/?api=1&origin=38.4577,27.2125&destination=38.4189,27.1287&travelmode=transit",
+    "options": [
+        {"mode": "metro", "title": "Metro: Bornova → Konak", "line_name": "Kaymakamlık yönü", "board": "Bornova",
+         "alight": "Konak", "walk_to_min": 0, "wait_min": 3, "ride_min": 16, "walk_from_min": 0, "total_min": 19,
+         "headway_min": 5.0, "stops": 8, "departure_times": [], "data": "tarife"},
+        {"mode": "walk", "title": "Yürüyerek", "total_min": 141, "data": "tahmin"},
+    ],
     "meta": {"sources": [], "fetched_at": "2026-11-16T16:00:00Z"},
     "error": None,
 }
 
 
 def test_chat_returns_trip_card():
-    client, _ = fake_client(reply(tool_use("get_transit_directions"), tool_result(TRIP), text("Metroyla aktarmasız.")))
+    client, _ = fake_client(reply(tool_use("plan_transit_trip"), tool_result(TRIP), text("Metroyla aktarmasız.")))
     with TestClient(create_app(settings(), client)) as tc:
         r = tc.post("/api/chat", json={"messages": [{"role": "user", "content": "Bornova'dan Konak'a"}]})
     trip = r.json()["trip"]
     assert trip["origin"]["name"] == "Bornova" and trip["destination"]["name"] == "Konak"
     assert trip["maps_url"].endswith("travelmode=transit")
     assert trip["nearby"] == [{"system": "metro", "name": "Bornova", "end": "origin"}]
+    assert [o["mode"] for o in trip["options"]] == ["metro", "walk"]
+    assert trip["options"][0]["total_min"] == 19 and trip["options"][0]["headway_min"] == 5.0
+
+
+def test_trip_options_are_cleaned():
+    bad = [
+        {"mode": "rocket", "total_min": 5},  # bilinmeyen tür
+        {"mode": "bus", "total_min": "5"},  # dakika sayı değil
+        {"mode": "bus", "total_min": 10**6},  # makul değil
+        {"mode": "bus", "total_min": 12, "line": "304<script>", "line_name": "x" * 500,
+         "departure_times": ["20:30", "<img>", 5], "departs_in_min": True, "secret": "drop"},
+    ]
+    opts = extract_trip(json.dumps({**TRIP, "options": bad}))["options"]
+    assert len(opts) == 1
+    o = opts[0]
+    assert o["line"] == "304<script"[:10] and len(o["line_name"]) == 60
+    assert o["departure_times"] == ["20:30"] and o["departs_in_min"] is None and "secret" not in o
+    assert extract_trip(json.dumps({**TRIP, "options": "nope"}))["options"] == []
 
 
 def test_extract_weather_offers_district_but_never_the_users_location():
