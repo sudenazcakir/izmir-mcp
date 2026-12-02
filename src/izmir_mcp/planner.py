@@ -109,8 +109,9 @@ def _metro_headway(rows: list[dict], now: datetime) -> tuple[float | None, datet
     for start, end, gap in spans:
         if start <= now < end:
             return gap, None
-    if now < spans[0][0]:
-        return spans[0][2], spans[0][0]
+    upcoming = next((sp for sp in spans if sp[0] > now), None)
+    if upcoming is not None:  # ilk seferden önce ya da iki tarife aralığı arasındaki boşlukta
+        return upcoming[2], upcoming[0]
     # günün son seferi geçti: yarının ilk seferi (yarın farklı tarife olabilir, ilk aralık yaklaşık)
     nxt = _service_day(now + timedelta(days=1))
     return spans[0][2], _at(nxt, (spans[0][0].hour, spans[0][0].minute))
@@ -133,7 +134,7 @@ async def metro_option(o: TripPoint, d: TripPoint, now: datetime) -> TripOption 
         note = "Metro sefer sıklığı şu an alınamadı; bekleme süresi tahmini."
     if first is not None:
         wait = _mins(now + timedelta(minutes=walk_to), first)
-        note = f"Metro şu an çalışmıyor; ilk sefer {_fmt(first)}."
+        note = f"Metro şu an çalışmıyor; sıradaki sefer {_fmt(first)}."
     else:
         wait = math.ceil((gap or 6) / 2)
     return TripOption(
@@ -177,8 +178,8 @@ def _timetable_option(mode: str, label: str, a, b, rows_today, rows_tomorrow, no
     if ride is None:
         return None
     wait = _mins(ready, dep)
-    if dep.date() != ready.date() and dep - ready > timedelta(hours=3):
-        note += f" Bugün sefer kalmadı; ilk sefer {_fmt(dep)}."
+    if dep - ready > timedelta(hours=3):
+        note += f" Şu an sefer yok; sıradaki sefer {_fmt(dep)}."
     return TripOption(
         mode=mode, title=f"{label}: {a[1].name} → {b[1].name}", board=a[1].name, alight=b[1].name,
         walk_to_min=walk_to, wait_min=wait, ride_min=ride, walk_from_min=walk_from,
@@ -219,7 +220,12 @@ async def ferry_option(o: TripPoint, d: TripPoint, now: datetime) -> TripOption 
 
 
 def _to_part(line_name: str) -> str:
-    """'TINAZTEPE - KONAK' -> 'konak'. ESHOT hat adını o yönün 'nereden - nereye' sırasıyla veriyor."""
+    """'TINAZTEPE - KONAK' -> 'konak'.
+
+    ESHOT canlı verisi hat adını o yönün 'nereden - nereye' sırasıyla veriyor (2 Aralık 2026'da 9 hatta iki yön
+    karşılaştırıldı: 304 yön 1 'TINAZTEPE-KONAK', yön 2 'Konak-Tınaztepe'). Bir hatta iki yön aynı adla gelirse
+    bus_options o hat için ada güvenmez.
+    """
     parts = [p for p in line_name.replace("–", "-").split("-") if p.strip()]
     return norm(parts[-1]) if len(parts) > 1 else ""
 
@@ -271,6 +277,14 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
             if key[0] is not None and (key not in at_dest or rem < at_dest[key][0]):
                 at_dest[key] = (rem, stop)
 
+    # Hat adı yöne göre değişmiyorsa (iki yön aynı adla görünüyorsa) adın "nereye" kısmı yön söylemez.
+    names_by_line: dict[str, dict[str, set]] = {}
+    for _, buses in [*origin_side, *dest_side]:
+        for b in buses:
+            nm = norm(b.get("HatAdi"))
+            names_by_line.setdefault(str(b.get("HatNumarasi")), {}).setdefault(nm, set()).add(b.get("HattinYonu"))
+    ambiguous = {ln for ln, names in names_by_line.items() if any(len(dirs) > 1 for dirs in names.values())}
+
     best: dict[str, TripOption] = {}
     for stop, buses in origin_side:
         walk_to = walk_min((stop.get("distance_m") or 0) / 1000)
@@ -284,7 +298,7 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
                 alight = alight_stop.get("name")
                 walk_from = walk_min((alight_stop.get("distance_m") or 0) / 1000)
                 ride = round(ride_stops * s.avg_minutes_per_stop)
-            elif tokens and (to := _to_part(name)) and any(t in to.split() for t in tokens):
+            elif line not in ambiguous and tokens and (to := _to_part(name)) and any(t in to.split() for t in tokens):
                 km = haversine_km(stop["lat"], stop["lon"], d.lat, d.lon)
                 ride = max(1, round(km * s.road_factor / s.avg_bus_speed_kmh * 60))
                 walk_from = 0 if d.kind in ("district", "stop") else walk_min(0.3)

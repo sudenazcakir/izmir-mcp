@@ -129,8 +129,11 @@ def buca_konak_buses(monkeypatch):
         return origin if lat < 38.40 else dest
 
     arrivals = {
-        "40035": [_bus("304", "TINAZTEPE-KONAK", 1, 3), _bus("470", "LOZAN MEYDANI - TINAZTEPE", 2, 1),
-                  _bus("555", "BUCA - HALKAPINAR", 3, 2)],
+        # Gerçek akıştaki gibi: hat adı yöne göre ters çevrilmiş (yön 2 Tınaztepe'ye gidiyor).
+        "40035": [_bus("304", "TINAZTEPE-KONAK", 1, 3, 1), _bus("304", "Konak-Tınaztepe", 4, 1, 2),
+                  _bus("470", "LOZAN MEYDANI - TINAZTEPE", 2, 1), _bus("555", "BUCA - HALKAPINAR", 3, 2),
+                  # adı yönle değişmeyen bir hat: ada güvenilmez
+                  _bus("777", "BUCA - KONAK", 5, 1, 1), _bus("777", "BUCA - KONAK", 6, 2, 2)],
         "10036": [_bus("555", "BUCA - HALKAPINAR", 3, 12)],
     }
 
@@ -148,6 +151,7 @@ async def test_buca_konak_bus_lines(schedules, buca_konak_buses):
     assert buses["304"].data == "canlı" and buses["304"].alight == "Konak" and buses["304"].stops is None
     # aynı otobüs varış durağına da yaklaşıyor: 12 - 2 = 10 durak, 15 dk
     assert buses["555"].stops == 10 and buses["555"].ride_min == 15 and buses["555"].alight == "Konak"
+    # yön 2'deki 304 (1 durak kala, daha yakın) seçilmedi: Konak'a değil Tınaztepe'ye gidiyor
     assert buses["304"].departs_in_min == round(3 * get_settings().avg_minutes_per_stop)
     assert r.options == sorted(r.options, key=lambda o: o.total_min)
 
@@ -229,3 +233,19 @@ async def test_destination_side_failure_falls_back_to_line_name(schedules, buca_
     monkeypatch.setattr(eshot, "approaching_buses", approaching)
     r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
     assert {o.line for o in r.options if o.mode == "bus"} == {"304"} and r.unavailable == []
+
+
+async def test_izban_after_midnight_says_no_service(schedules, no_buses):
+    r = await plan_transit_trip("Çiğli", "Alsancak", now=datetime(2026, 12, 3, 1, 30, tzinfo=IZMIR_TZ))
+    best = next(o for o in r.options if o.mode == "izban")
+    assert best.departure_times[0] == "05:16" and "sıradaki sefer 05:16" in best.note
+
+
+async def test_metro_gap_between_spans_uses_next_span(fake, no_buses):
+    fake.routes["/api/metro/sefersaatleri"] = (200, [
+        {"TarifeId": 1, "BaslangicSaati": "06:00:00", "BitisSaati": "10:00:00", "Aralik": 5},
+        {"TarifeId": 1, "BaslangicSaati": "10:30:00", "BitisSaati": "00:20:00", "Aralik": 8},
+    ])
+    r = await plan_transit_trip("Bornova", "Konak", now=datetime(2026, 12, 2, 10, 15, tzinfo=IZMIR_TZ))
+    m = next(o for o in r.options if o.mode == "metro")
+    assert m.departure_times == ["10:30"] and m.wait_min == 15
