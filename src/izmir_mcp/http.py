@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import random
 from typing import Any
 
 import httpx
@@ -20,9 +21,10 @@ _override: httpx.AsyncClient | None = None
 
 
 class SourceFailure(Exception):
-    def __init__(self, error: SourceError):
+    def __init__(self, error: SourceError, *, rate_limited: bool = False):
         super().__init__(error.message)
         self.error = error
+        self.rate_limited = rate_limited  # kaynak 429 döndü: ayakta ama istek sınırına takıldık
 
 
 def client() -> httpx.AsyncClient:
@@ -61,20 +63,28 @@ def _circuit_open_error(source: str) -> SourceError:
 
 
 async def get_json(url: str, *, source: str, params: dict[str, Any] | None = None,
-                   retries: int | None = None, as_text: bool = False, head: bool = False) -> Any:
+                   retries: int | None = None, as_text: bool = False, head: bool = False,
+                   retry_on_429: bool = False) -> Any:
     """Kaynağa istek atar; devre kesici açıksa hiç denemeden CIRCUIT_OPEN hatası verir.
 
     as_text=True: JSON yerine metin döndürür (CSV dosyaları için; UTF-8, olmazsa Windows-1254).
+    retry_on_429=True: kaynak 429 (çok fazla istek) dönerse kısa, biraz rastgele bir beklemeden sonra bir kez daha
+    dener (ESHOT için; sınırın penceresi bilinmiyor, kısa bir patlama sınırıysa işe yarar). Yine 429 dönerse hata
+    verir ama devre kesici bunu çökme saymaz: kaynak ayakta, tek yoğun sorgu herkes için ESHOT'u kapatmasın.
+    Günlük kotası dolan kaynaklarda (Open-Meteo) işe yaramaz, varsayılan kapalı.
     head=True: içeriği indirmeyen hafif sağlık kontrolü (HEAD isteği), None döner. Sunucu 4xx'ten küçük bir
     kod ya da 405 (HEAD desteklenmiyor ama sunucu ayakta) dönerse başarılı sayılır; 404 ve 5xx hata sayılır.
     """
     if not breakers.allow(source):
         raise SourceFailure(_circuit_open_error(source))
     try:
-        data = await _get_json(url, source=source, params=params, retries=retries, as_text=as_text, head=head)
+        data = await _get_json(url, source=source, params=params, retries=retries, as_text=as_text, head=head,
+                               retry_on_429=retry_on_429)
     except SourceFailure as f:
         if f.error.code == ErrorCode.NOT_FOUND:
             breakers.record_success(source)  # kaynak ayakta, sadece kayıt yok
+        elif retry_on_429 and f.rate_limited:
+            breakers.record_rate_limited(source, f.error.message)  # kaynak ayakta: çökme sayma, durumda göster
         else:
             breakers.record_failure(source, f.error.message)
         raise
@@ -99,7 +109,7 @@ def _decode_text(content: bytes) -> str:
 
 
 async def _get_json(url: str, *, source: str, params: dict[str, Any] | None, retries: int | None,
-                    as_text: bool = False, head: bool = False) -> Any:
+                    as_text: bool = False, head: bool = False, retry_on_429: bool = False) -> Any:
     if demo_down(source):
         log.warning("DEMO_DOWN_SOURCES: %s çökmüş gibi davranılıyor (istek atılmadı)", source)
         raise SourceFailure(SourceError(
@@ -111,6 +121,11 @@ async def _get_json(url: str, *, source: str, params: dict[str, Any] | None, ret
     for attempt in range(retries + 1):
         try:
             r = await (client().head(url, params=params) if head else client().get(url, params=params))
+            if r.status_code == 429 and retry_on_429 and not head:
+                retry_on_429 = False  # yalnız bir kez
+                log.info("source %s HTTP 429, retrying once", source)
+                await asyncio.sleep(get_settings().rate_limit_retry_seconds * (1 + random.random() / 2))
+                r = await client().get(url, params=params)
             if r.status_code >= 500:
                 raise httpx.HTTPStatusError(f"{r.status_code}", request=r.request, response=r)
             if head:
@@ -129,7 +144,7 @@ async def _get_json(url: str, *, source: str, params: dict[str, Any] | None, ret
                     message=(f"{source} şu an çok fazla istek aldığı için cevap vermiyor (429). "
                              "Biraz sonra tekrar denenebilir."
                              if r.status_code == 429 else f"{source} isteği reddetti (HTTP {r.status_code})."),
-                ))
+                ), rate_limited=r.status_code == 429)
             return _decode_text(r.content) if as_text else r.json()
         except SourceFailure:
             raise

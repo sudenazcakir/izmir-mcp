@@ -347,3 +347,26 @@ async def test_bus_moving_away_on_overlapping_ends_is_dropped(schedules, buca_ko
     buca_konak_buses["10077"] = [_bus("555", "BUCA - HALKAPINAR", 3, 3)]
     r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
     assert all(o.line != "555" for o in r.options)
+
+
+async def test_partial_origin_failure_is_reported(schedules, buca_konak_buses, monkeypatch):
+    from izmir_mcp.http import SourceFailure
+    from izmir_mcp.models import ErrorCode, SourceError
+
+    origin = [{"id": "40035", "name": "A", "lat": 38.3865, "lon": 27.1705, "distance_m": 50},
+              {"id": "40036", "name": "B", "lat": 38.3866, "lon": 27.1706, "distance_m": 60}]
+    dest = [{"id": "10036", "name": "Konak", "lat": 38.4180, "lon": 27.1290, "distance_m": 150}]
+
+    async def nearby(lat, lon):
+        return origin if lat < 38.40 else dest
+    real = eshot.approaching_buses
+
+    async def approaching(stop_id, retries=None):
+        if stop_id == "40036":
+            raise SourceFailure(SourceError(code=ErrorCode.SOURCE_UNAVAILABLE, source="ESHOT", message="429"))
+        return await real(stop_id, retries)
+    monkeypatch.setattr(eshot, "nearby_stops", nearby)
+    monkeypatch.setattr(eshot, "approaching_buses", approaching)
+    r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
+    assert r.unavailable == [] and any(o.line == "304" for o in r.options)
+    assert any("1 durak için şu an cevap vermedi" in n for n in r.meta.notes)

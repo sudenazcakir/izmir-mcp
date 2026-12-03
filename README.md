@@ -34,7 +34,10 @@ arasındaki gerçek kalkış/varış saatleri kullanılır (vapurda iptal seferl
 duraklara yaklaşan ESHOT otobüslerine bakılır: aynı otobüs varış tarafındaki bir durağa da yaklaşıyorsa yolculuk
 kalan durak farkından, yoksa hat adı varış yönünü gösteriyorsa (ör. `TINAZTEPE - KONAK`) mesafeden hesaplanır.
 ESHOT çökerse otobüs seçenekleri düşer, sonuçta `unavailable: ["ESHOT"]` yazar ve raylı/vapur seçenekleri yine verilir.
-Her kaynak en fazla 12 sn beklenir. Aktarmalı rotalar şimdilik yok; onlar için Google Haritalar bağlantısı.
+Her kaynak en fazla 12 sn beklenir. ESHOT istek sınırı koyuyor (429): sorgu başına en fazla 6 durağa
+bakılır, 429 dönen istek yaklaşık 1,5–2,3 sn sonra bir kez yeniden denenir (429 devre kesiciyi açmaz); yine de cevap vermeyen durak
+olursa sonuçta "otobüs seçenekleri eksik olabilir" notu yer alır. Aktarmalı rotalar şimdilik yok; onlar için Google
+Haritalar bağlantısı.
 
 **Durak adı nasıl bulunuyor?** Önce veritabanındaki `stops` tablosuna bakılır. Tablo boşsa ya da
 veritabanı yoksa, addaki metro/İZBAN istasyonu, iskele ya da ilçe adının koordinatı bulunur ve o noktaya
