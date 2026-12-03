@@ -81,3 +81,17 @@ async def test_eshot_probe_429_does_not_open_breaker(seq):
         with pytest.raises(SourceFailure):
             await probe()
     assert breakers.allow("ESHOT")
+
+
+async def test_eshot_429_is_visible_in_source_status(seq):
+    from izmir_mcp import tools
+
+    statuses, _ = seq
+    statuses[:] = [200, 429, 429]
+    probe = tools._probes()["ESHOT"]
+    await probe()  # önce ayakta
+    with pytest.raises(SourceFailure):
+        await probe()  # sonra iki kez 429
+    st = tools._status_of("ESHOT")
+    assert st.state == "degraded" and "429" in (st.last_error or "")
+    assert st.consecutive_failures == 0

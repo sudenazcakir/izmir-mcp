@@ -91,6 +91,13 @@ class CircuitBreakers:
             h.state = BreakerState.OPEN
             h.opened_at = _monotonic()
 
+    def record_rate_limited(self, source: str, error: str) -> None:
+        """Kaynak 429 döndü: ayakta ama sınıra takıldık. Durumda hata olarak görünsün, devreyi açmasın."""
+        h = self.health(source)
+        h.last_failure_at = datetime.now(UTC)
+        h.last_error = error
+        h.trial_in_flight = False
+
     def release(self, source: str) -> None:
         """Sonucu belirsiz biten deneme (ör. iptal edilen istek): durumu değiştirmeden kilidi bırak."""
         self.health(source).trial_in_flight = False

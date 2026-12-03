@@ -84,7 +84,7 @@ async def get_json(url: str, *, source: str, params: dict[str, Any] | None = Non
         if f.error.code == ErrorCode.NOT_FOUND:
             breakers.record_success(source)  # kaynak ayakta, sadece kayıt yok
         elif retry_on_429 and f.rate_limited:
-            breakers.release(source)  # istek sınırı: kaynak ayakta, çökme sayma
+            breakers.record_rate_limited(source, f.error.message)  # kaynak ayakta: çökme sayma, durumda göster
         else:
             breakers.record_failure(source, f.error.message)
         raise

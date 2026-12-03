@@ -518,7 +518,7 @@ def _status_of(source: str) -> SourceStatus:
         state = "down"
     elif h.state == BreakerState.HALF_OPEN:
         state = "recovering"
-    elif h.last_success_at is None and h.consecutive_failures == 0:
+    elif h.last_success_at is None and h.consecutive_failures == 0 and h.last_failure_at is None:
         state = "unknown"
     elif h.last_success_at is None or (h.last_failure_at and h.last_failure_at > h.last_success_at):
         state = "degraded"  # son istek hata verdi ama eşik henüz aşılmadı
