@@ -1417,8 +1417,12 @@
     } else if (rawFavs !== null) drop("izm:favs");
     if (rawChats !== null) {
       const have = new Set(loadChats().map(c => c.id));
-      const local = validChats(rawChats).filter(c => !have.has(c.id));
-      let allDone = true;
+      const fresh = validChats(rawChats).filter(c => !have.has(c.id));
+      // Sunucu her kullanıcıda en yeni CHAT_MAX sohbeti tutar, eskileri siler. Yalnız bu sınıra girenler aktarılır;
+      // girmeyenler cihazda kalır (yoksa sunucu aktarır aktarmaz siler ya da hesaptaki sohbetleri iter).
+      const top = new Set([...loadChats(), ...fresh].sort((x, y) => y.at - x.at).slice(0, CHAT_MAX).map(c => c.id));
+      const local = fresh.filter(c => top.has(c.id)), cut = local.length < fresh.length;
+      let allDone = !cut;
       for (const c of local) {
         const entry = { id: c.id, title: c.title.slice(0, 60), at: c.at, msgs: c.msgs.slice(-CHAT_MSGS) };
         try {
