@@ -30,8 +30,8 @@ IZMIR_TZ = timezone(timedelta(hours=3))  # Türkiye 2016'dan beri yaz saati uygu
 MAX_WALK_KM = 1.5  # bir uçtan istasyona/iskeleye en fazla bu kadar kuş uçuşu yürüme
 MAX_WALK_OPTION_KM = 10.0
 BUS_STOP_RADIUS_M = 600
-MAX_BUS_STOPS_PER_END = 3  # uç başına 3 durak: sorgu başına en fazla 6 ESHOT isteği (ESHOT 429 sınırı)
-ESHOT_CONCURRENCY = 3  # aynı anda en fazla 3 istek: 429 riskini azaltır, 6 istek yine 12 sn bütçeye sığar
+MAX_BUS_STOPS_PER_END = 3  # uç başına 3 durak: sorgu başına en fazla 6 ESHOT isteği (ESHOT 429 sınırı).
+# 6 istek tek dalgada gider: sıraya koymak 429 + yeniden deneme durumunda 12 sn bütçeyi aşardı.
 MAX_BUS_OPTIONS = 3
 DEPARTURES_SHOWN = 3
 SERVICE_DAY_START_HOUR = 4  # 00:00-03:59 arası kalkışlar bir önceki günün tarifesine ait
@@ -266,11 +266,9 @@ async def _stops_with_buses(pt: TripPoint) -> tuple[list[tuple[dict, list[dict]]
     stops = [s for s in await eshot.nearby_stops(pt.lat, pt.lon)
              if s.get("id") and s.get("lat") is not None and (s.get("distance_m") or 0) <= BUS_STOP_RADIUS_M]
     stops = sorted(stops, key=lambda s: s.get("distance_m") or 0)[:MAX_BUS_STOPS_PER_END]
-    sem = asyncio.Semaphore(ESHOT_CONCURRENCY)
 
     async def fetch(s):
-        async with sem:
-            return s, await eshot.approaching_buses(s["id"], retries=0)
+        return s, await eshot.approaching_buses(s["id"], retries=0)
 
     res = await asyncio.gather(*(fetch(s) for s in stops), return_exceptions=True)
     ok = [r for r in res if not isinstance(r, BaseException)]
