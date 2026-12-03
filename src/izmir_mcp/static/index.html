@@ -1180,6 +1180,7 @@
       if (settled) { pending.delete(id); continue; }
       if (i < 0) chats = [p.entry, ...chats];  // henüz sunucuda yok: yerel kopyayı koru
       else if (!(chats[i].at >= p.entry.at)) chats = [p.entry, ...chats.filter((_, j) => j !== i)];
+      else if (!p.inflight) pending.delete(id);  // sunucudaki kopya daha yeni (başka sekme): eskisiyle üstüne yazma
     }
     cloud.chats = chats.slice(0, CHAT_MAX);
     favs = loadFavs();

@@ -317,11 +317,22 @@ def test_logout_clears_cookie_even_if_db_fails(env, monkeypatch):
 
 def test_successful_logins_do_not_use_auth_limit(env):
     """Aynı IP'den (ör. okul Wi-Fi'ı) birçok kişi kayıt olup giriş yapabilir; yalnız başarısız denemeler sayılır."""
-    with env.make(auth_rate_limit=3) as tc:
-        for i in range(6):
+    with env.make(auth_rate_limit=3) as tc:  # başarısız: 3, hepsi: 9 / 10 dk
+        for i in range(3):
             tc.cookies.clear()
             assert register(tc, email=f"s{i}@example.com").status_code == 200
             tc.cookies.clear()
             assert login(tc, email=f"s{i}@example.com").status_code == 200
         codes = [login(tc, password="yanlis-sifre").status_code for _ in range(4)]
     assert codes == [401, 401, 401, 429]
+
+
+def test_successful_auth_loop_is_still_limited(env):
+    """Başarılı girişler de sınırsız değil: döngü Supabase kotasını (sunucu IP'si) tüketmesin."""
+    from izmir_mcp.web import CHAT_IP_FACTOR
+
+    with env.make(auth_rate_limit=2) as tc:
+        register(tc)
+        codes = [login(tc).status_code for _ in range(2 * CHAT_IP_FACTOR + 1)]
+    assert codes[: 2 * CHAT_IP_FACTOR - 1] == [200] * (2 * CHAT_IP_FACTOR - 1)
+    assert codes[-1] == 429

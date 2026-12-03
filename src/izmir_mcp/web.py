@@ -646,7 +646,9 @@ def create_app(
     # IP başına da sınır: kayıt anında olduğundan tek IP çok hesap açıp toplam bütçeyi tüketemesin.
     # Kullanıcı sınırının birkaç katı: aynı ağı paylaşan (ör. okul Wi-Fi'ı) birkaç kişi birbirini engellemesin.
     ip_limiter = RateLimiter(settings.chat_rate_limit * CHAT_IP_FACTOR, settings.chat_global_rate_limit * 50)
-    auth_limiter = RateLimiter(settings.auth_rate_limit, settings.auth_rate_limit * 50)
+    auth_limiter = RateLimiter(settings.auth_rate_limit, settings.auth_rate_limit * 50)  # başarısız denemeler
+    # Başarılılar dahil tüm denemeler: döngüyle giriş/kayıt Supabase'in (sunucu IP'si başına) kotasını tüketmesin.
+    auth_all_limiter = RateLimiter(settings.auth_rate_limit * CHAT_IP_FACTOR, settings.auth_rate_limit * 50)
     if auth is None and accounts is None and settings.accounts_configured:
         auth = acc.SupabaseAuth(settings.supabase_url or "", settings.supabase_anon_key or "")
         accounts = acc.PgAccountStore(settings.database_url or "")
@@ -696,7 +698,10 @@ def create_app(
             return JSONResponse(ACCOUNTS_OFF, status_code=503)
         if not same_origin(request):
             return forbidden()
-        if not auth_limiter.allow(client_ip(request)):
+        ip = client_ip(request)
+        if not (auth_limiter.would_allow(ip) and auth_all_limiter.would_allow(ip)) or not (
+            auth_limiter.allow(ip) and auth_all_limiter.allow(ip)
+        ):
             return JSONResponse({"error": "Çok fazla deneme yapıldı, birkaç dakika sonra tekrar dene.",
                                  "code": "too_many"}, status_code=429)
         try:
