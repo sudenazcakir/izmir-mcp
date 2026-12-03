@@ -264,3 +264,36 @@ def test_deeply_nested_json_is_400(env):
         body = "[" * 100_000 + "]" * 100_000
         r = tc.post("/api/auth/login", content=body, headers={**ORIGIN, "Content-Type": "application/json"})
         assert r.status_code == 400
+
+
+def test_rejected_user_does_not_use_ip_budget(env):
+    """Kendi sınırına takılan kullanıcının tekrar denemeleri aynı IP'deki başkalarının hakkını yemez."""
+    from izmir_mcp.web import CHAT_IP_FACTOR
+
+    with env.make(chat_rate_limit=1) as tc:
+        register(tc, email="a@example.com")
+        a = tc.cookies.get("izm_session")
+        tc.cookies.clear()
+        register(tc, email="b@example.com")
+        b = tc.cookies.get("izm_session")
+        tc.cookies.clear()
+
+        def ask(token):
+            headers = {**ORIGIN, "Cookie": f"izm_session={token}", "X-Forwarded-For": "203.0.113.7"}
+            return tc.post("/api/chat", json=ASK, headers=headers).status_code
+
+        assert ask(a) == 200
+        assert [ask(a) for _ in range(CHAT_IP_FACTOR * 2)] == [429] * (CHAT_IP_FACTOR * 2)
+        assert ask(b) == 200
+
+
+def test_account_header_mismatch_is_409(env):
+    """Başka sekmede hesap değiştiyse eski sekmenin yazması yeni hesaba gitmez."""
+    with env.make() as tc:
+        register(tc, email="b@example.com")
+        r = tc.put("/api/favs", json={"favs": {}}, headers={**ORIGIN, "X-Account": "a%40example.com"})
+        assert r.status_code == 409
+        assert r.json()["code"] == "account_changed"
+        assert tc.get("/api/data", headers={"X-Account": "a%40example.com"}).status_code == 409
+        ok = tc.put("/api/favs", json={"favs": {}}, headers={**ORIGIN, "X-Account": "B%40example.com"})
+        assert ok.status_code == 204

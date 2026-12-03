@@ -26,7 +26,7 @@ import time
 from collections import deque
 from importlib import resources
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import anthropic
 from starlette.applications import Starlette
@@ -202,6 +202,18 @@ class RateLimiter:
                 del self.hits[k]
         while len(self.hits) >= self.max_keys:  # hâlâ çoksa en eski eklenenleri at
             del self.hits[next(iter(self.hits))]
+
+    def would_allow(self, key: str) -> bool:
+        """allow() ile aynı karar, ama sayacı artırmaz (birden çok sınırı birlikte kontrol etmek için)."""
+        now = time.monotonic()
+        self._trim(self.all_hits, now)
+        if len(self.all_hits) >= self.global_limit:
+            return False
+        q = self.hits.get(key)
+        if q is None:
+            return True
+        self._trim(q, now)
+        return len(q) < self.limit
 
     def allow(self, key: str) -> bool:
         now = time.monotonic()
@@ -567,6 +579,7 @@ async def ask_claude(
 SESSION_COOKIE = "izm_session"
 AUTH_REQUIRED = {"error": "Devam etmek için giriş yap.", "code": "auth_required", "auth": True}
 ACCOUNTS_OFF = {"error": "Hesap sistemi yapılandırılmadı.", "code": "accounts_off"}
+ACCOUNT_CHANGED = {"error": "Başka bir sekmede hesap değişti, sayfa yenileniyor.", "code": "account_changed"}
 ACCOUNTS_DOWN = {"error": "Hesap sistemine şu an ulaşılamıyor, biraz sonra tekrar dene.", "code": "accounts_down"}
 BAD_LOGIN = {"error": "E-posta ya da şifre hatalı.", "code": "bad_login"}
 WIPE_KINDS = ("chats", "favs", "all")
@@ -656,7 +669,14 @@ def create_app(
         except Exception as e:
             log.warning("session lookup failed: %s", type(e).__name__)
             return JSONResponse(ACCOUNTS_DOWN, status_code=503)
-        return session or JSONResponse(AUTH_REQUIRED, status_code=401)
+        if session is None:
+            return JSONResponse(AUTH_REQUIRED, status_code=401)
+        # Sayfa hangi hesap için açıldığını bildirir. Başka sekmede hesap değiştiyse (çerez ortak) eski sekmenin
+        # okuma/yazmaları yeni hesaba gitmesin: 409, sayfa kendini yeniler.
+        claimed = request.headers.get("x-account")
+        if claimed is not None and unquote(claimed).strip().lower() != session.email.lower():
+            return JSONResponse(ACCOUNT_CHANGED, status_code=409)
+        return session
 
     def forbidden() -> Response:
         return JSONResponse({"error": "İzin verilmeyen kaynak.", "code": "bad_origin"}, status_code=403)
@@ -845,7 +865,11 @@ def create_app(
         session = await session_of(request)
         if isinstance(session, Response):
             return session
-        if not ip_limiter.allow(client_ip(request)) or not limiter.allow(session.user_id):
+        ip = client_ip(request)
+        # İkisi de izin veriyorsa ikisine birden sayılır: reddedilen istek diğer sınırın hakkını yemesin.
+        if not (ip_limiter.would_allow(ip) and limiter.would_allow(session.user_id)):
+            return JSONResponse({"error": "Çok fazla soru sordun, birkaç dakika sonra tekrar dene."}, status_code=429)
+        if not (ip_limiter.allow(ip) and limiter.allow(session.user_id)):
             return JSONResponse({"error": "Çok fazla soru sordun, birkaç dakika sonra tekrar dene."}, status_code=429)
         try:
             body = await request.json()

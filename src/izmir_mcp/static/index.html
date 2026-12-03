@@ -745,9 +745,12 @@
   // Eski sürümün cihazda tuttuğu favoriler ve sohbetler (izm:favs, izm:chats) girişten sonra hesaba aktarılır,
   // ancak sunucu kabul edince silinir (importLocal).
   async function api(path, method, body) {
-    const res = await fetch(path, { method: method || "GET",
-      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    const headers = body === undefined ? {} : { "Content-Type": "application/json" };
+    // Bu sayfanın hesabı: başka sekmede hesap değiştiyse sunucu 409 döner, eski veri yeni hesaba yazılmaz.
+    if (cloud.email && !path.startsWith("/api/auth/")) headers["X-Account"] = encodeURIComponent(cloud.email);
+    const res = await fetch(path, { method: method || "GET", headers,
       body: body === undefined ? undefined : JSON.stringify(body) });
+    if (res.status === 409) { location.reload(); throw new Error("account changed"); }
     if (res.status === 401 && !path.startsWith("/api/auth/")) showAuth("a_auth_required");
     return res;
   }
@@ -1109,7 +1112,7 @@
       if (c && c.id !== chatId) openChat(c); if (wide.matches) q.focus(); }
     else if (t.dataset.delchat) {
       const chats = loadChats(); const [gone] = chats.splice(+t.dataset.delchat, 1); cloud.chats = chats;
-      if (gone) pending.delete(gone.id);
+      if (gone) { pending.delete(gone.id); syncSeq++; }  // sürmekte olan okuma silineni geri getirmesin
       if (gone) api("/api/chats/" + gone.id, "DELETE").then(r => { if (!r.ok) syncFromCloud(); }).catch(() => {});
       drawDrawer(); focusPanel();
       if (gone && gone.id === chatId) newChat();  // açık sohbet silindiyse tekrar kaydedilmesin
@@ -1123,6 +1126,7 @@
       .catch(() => { saveOk = false; drawDrawer(); });
     if (what !== "chats") { cloud.favs = null; favs = loadFavs(); refreshStars(); }
     if (what !== "favs") { cloud.chats = []; pending.clear(); saveOk = true; newChat(); }
+    syncSeq++;
     document.getElementById("manage").open = false;
     drawDrawer(); drawHomeFavs(); focusPanel();
   }
@@ -1135,6 +1139,7 @@
   let syncSeq = 0;
   // Ekran hemen güncellenir; sunucuya yazma başarısızsa kısa uyarı gösterilir ve hesaptaki hali yeniden okunur.
   function pushFavs() {
+    syncSeq++;  // sürmekte olan okuma bu değişikliği geri almasın
     api("/api/favs", "PUT", { favs }).then(r => { saveOk = r.ok || r.status === 401; if (!r.ok) syncFromCloud(); drawDrawer(); })
       .catch(() => { saveOk = false; drawDrawer(); });
   }
@@ -1146,6 +1151,7 @@
       d = await res.json();
     } catch { return false; }
     if (who !== cloud.email) return false;  // bu arada çıkış ya da hesap değişikliği oldu
+    if (my !== syncSeq) return true;  // daha yeni bir okuma ya da silme oldu; eski cevap uygulanmaz
     cloud.favs = d && typeof d.favs === "object" ? d.favs : null;
     let chats = d && Array.isArray(d.chats) ? d.chats : [];
     for (const [id, p] of pending) {
@@ -1157,6 +1163,7 @@
     }
     cloud.chats = chats.slice(0, CHAT_MAX);
     favs = loadFavs();
+    for (const p of pending.values()) if (p.doneSeq === null && !p.inflight) putChat(p);  // kaydedilememişleri yeniden dene
     // Açık sohbet başka cihazda silindiyse bu sayfa onu yeniden kaydetmesin.
     if (chatId && !loadChats().some(c => c.id === chatId)) { chatId = null; transcript = []; cur.set(null); }
     drawDrawer(); drawHomeFavs(); refreshStars();
@@ -1174,12 +1181,23 @@
     const entry = { id: chatId, title, at: savedAt,
       msgs: transcript.slice(-CHAT_MSGS) };
     cloud.chats = [entry, ...chats.filter(c => c.id !== chatId)].slice(0, CHAT_MAX);
-    const p = { entry, doneSeq: null }; pending.set(chatId, p);
-    // Başarısız olursa bir sonraki cevapta sohbetin tamamı yeniden gönderilir.
-    api("/api/chats/" + chatId, "PUT", { title, at: savedAt, msgs: entry.msgs })
-      .then(r => { saveOk = r.ok || r.status === 401; if (r.ok) p.doneSeq = syncSeq; drawDrawer(); })
-      .catch(() => { saveOk = false; drawDrawer(); });
+    const p = { entry, doneSeq: null, inflight: false, failed: false }; pending.set(chatId, p);
+    // Başarısız olursa sekmeye dönüldüğünde ya da bir sonraki cevapta yeniden gönderilir.
+    putChat(p);
     drawDrawer();
+  }
+  function putChat(p) {
+    const e = p.entry; p.inflight = true;
+    const done = (ok, status) => {
+      p.inflight = false; p.failed = !ok;
+      if (ok && pending.get(e.id) === p) p.doneSeq = syncSeq;
+      // 400/413: sunucu bu sohbeti hiç kabul etmeyecek; tekrar denenmez, uyarı bir kez görünür.
+      const rejected = status === 400 || status === 413;
+      if (rejected && pending.get(e.id) === p) pending.delete(e.id);
+      saveOk = !rejected && ![...pending.values()].some(x => x.failed); drawDrawer();
+    };
+    api("/api/chats/" + e.id, "PUT", { title: e.title, at: e.at, msgs: e.msgs })
+      .then(r => done(r.ok, r.status)).catch(() => done(false, 0));
   }
   function stopLive() {
     if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
@@ -1350,34 +1368,42 @@
       showAuth("a_net");
       return false;
     }
-    await importLocal();
+    if (!await importLocal()) { cloud.email = null; return false; }  // oturum düştü: giriş ekranı açık kalır
     authEl.hidden = true; authPass.value = ""; authMsgKey = "";
     document.body.classList.remove("auth-wait"); lockApp(false);
     return true;
   }
   // Eski sürümden kalan cihaz kayıtlarını hesaba aktarır. Sunucu kabul edene kadar cihazdan silinmez.
   async function importLocal() {
+    let authLost = false;
     let rawFavs = null, rawChats = null;
     try { rawFavs = JSON.parse(localStorage.getItem("izm:favs") || "null"); } catch {}
     try { rawChats = JSON.parse(localStorage.getItem("izm:chats") || "null"); } catch {}
     const drop = k => { try { localStorage.removeItem(k); } catch {} };
     if (rawFavs && typeof rawFavs === "object") {
-      const before = loadFavs(), merged = {};
-      let added = false;
-      for (const kind of ["stops", "lines", "pharmacies", "weather"]) {
-        const local = Array.isArray(rawFavs[kind]) ? rawFavs[kind] : [];
-        if (local.some(f => f && str(f.key) && !before[kind].some(b => b.key === f.key))) added = true;
-        merged[kind] = [...before[kind], ...local];
+      const before = loadFavs(), merged = {}, prev = cloud.favs;
+      for (const kind of ["stops", "lines", "pharmacies", "weather"])
+        merged[kind] = [...before[kind], ...(Array.isArray(rawFavs[kind]) ? rawFavs[kind] : [])];
+      cloud.favs = merged; const after = loadFavs();  // tekrarlar ve sınır (FAV_MAX) loadFavs'ta ayıklanır
+      cloud.favs = prev;
+      // Cihazdaki geçerli kayıtlar: sığmayan varsa cihazda kalır, kaybolmaz.
+      const localValid = (() => { cloud.favs = rawFavs; const v = loadFavs(); cloud.favs = prev; return v; })();
+      let added = false, cut = false;
+      for (const kind of Object.keys(after)) {
+        for (const f of localValid[kind]) {
+          const inAfter = after[kind].some(a => a.key === f.key), inBefore = before[kind].some(b => b.key === f.key);
+          if (inAfter && !inBefore) added = true;
+          if (!inAfter) cut = true;
+        }
       }
       if (added) {
-        const prev = cloud.favs;
-        cloud.favs = merged; favs = loadFavs();  // tekrarlar ve sınır loadFavs'ta ayıklanır
         try {
-          const r = await api("/api/favs", "PUT", { favs });
-          if (r.ok || r.status === 400 || r.status === 413) drop("izm:favs");  // 400/413: aktarılamaz, tekrar denenmez
-          if (!r.ok) { cloud.favs = prev; favs = loadFavs(); }
-        } catch { cloud.favs = prev; favs = loadFavs(); }
-      } else drop("izm:favs");
+          const r = await api("/api/favs", "PUT", { favs: after });
+          if (r.status === 401) authLost = true;
+          if (r.ok) { cloud.favs = after; favs = loadFavs(); }
+          if ((r.ok && !cut) || r.status === 400 || r.status === 413) drop("izm:favs");  // 400/413: aktarılamaz
+        } catch {}
+      } else if (!cut) drop("izm:favs");
     } else if (rawFavs !== null) drop("izm:favs");
     if (rawChats !== null) {
       const have = new Set(loadChats().map(c => c.id));
@@ -1389,11 +1415,13 @@
           const r = await api("/api/chats/" + encodeURIComponent(c.id), "PUT", { title: entry.title, at: entry.at, msgs: entry.msgs });
           if (r.ok) cloud.chats = [...loadChats(), entry].sort((a, b) => b.at - a.at).slice(0, CHAT_MAX);
           else if (r.status !== 400 && r.status !== 413) allDone = false;
+          if (r.status === 401) { authLost = true; break; }
         } catch { allDone = false; }
       }
       if (allDone) drop("izm:chats");
     }
     drawDrawer(); drawHomeFavs(); refreshStars();
+    return !authLost;
   }
   authForm.addEventListener("submit", async e => {
     e.preventDefault(); if (authGo.disabled) return;
