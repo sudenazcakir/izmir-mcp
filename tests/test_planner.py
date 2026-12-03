@@ -318,3 +318,32 @@ async def test_metro_near_end_of_contiguous_span_keeps_running(schedules, no_bus
     r = await plan_transit_trip("Bornova", "Konak", now=datetime(2026, 12, 2, 19, 59, tzinfo=IZMIR_TZ))
     m = next(o for o in r.options if o.mode == "metro")
     assert m.departure_times == [] and m.headway_min == 5
+
+
+async def test_bus_alights_at_best_destination_stop(schedules, buca_konak_buses, monkeypatch):
+    far = {"id": "10099", "name": "Uzak Durak", "lat": 38.4220, "lon": 27.1290, "distance_m": 550}
+    near = {"id": "10036", "name": "Konak", "lat": 38.4180, "lon": 27.1290, "distance_m": 50}
+    real_nearby = eshot.nearby_stops
+
+    async def nearby(lat, lon):
+        return await real_nearby(lat, lon) if lat < 38.40 else [far, near]
+    monkeypatch.setattr(eshot, "nearby_stops", nearby)
+    buca_konak_buses["10099"] = [_bus("555", "BUCA - HALKAPINAR", 3, 10)]
+    buca_konak_buses["10036"][:] = [_bus("555", "BUCA - HALKAPINAR", 3, 11)]
+    r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
+    o = next(o for o in r.options if o.line == "555")
+    assert o.alight == "Konak" and o.stops == 9
+
+
+async def test_bus_moving_away_on_overlapping_ends_is_dropped(schedules, buca_konak_buses, monkeypatch):
+    # Varış tarafındaki tek "sonraki" durak varışa binilen duraktan daha uzak: otobüs varıştan uzaklaşıyor
+    # Binilen durak varışa ~200 m (uçlar yakın); otobüsün sonraki durağı varışa 590 m
+    board = {"id": "40035", "name": "Yakın", "lat": 38.4180, "lon": 27.1305, "distance_m": 50}
+    away = {"id": "10077", "name": "Ötede", "lat": 38.4200, "lon": 27.1350, "distance_m": 590}
+
+    async def nearby(lat, lon):
+        return [board] if lat < 38.40 else [away]
+    monkeypatch.setattr(eshot, "nearby_stops", nearby)
+    buca_konak_buses["10077"] = [_bus("555", "BUCA - HALKAPINAR", 3, 3)]
+    r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
+    assert all(o.line != "555" for o in r.options)

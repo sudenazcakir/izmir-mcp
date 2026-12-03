@@ -315,10 +315,18 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
             rem = int(b.get("KalanDurakSayisi") or 0)
             key = (b.get("OtobusId"), line)
             ride_stops = None
-            # bu durağı geçtikten sonra varış tarafında ilk uğrayacağı durak (uç kümeleri kesişebilir)
-            after = min((x for x in at_dest.get(key, []) if x[0] > rem), default=None, key=lambda x: x[0])
-            if after is None and any(x[0] < rem for x in at_dest.get(key, [])):
-                continue  # canlı veri: bu otobüs varış tarafından binilecek duraktan ÖNCE geçiyor, yani ters yönde
+            # Bu duraktan SONRA uğradığı ve varışa binilen duraktan daha yakın olan varış tarafı durakları
+            # (uç kümeleri kesişebilir: yakın uçlarda ters yöndeki otobüs de "sonraki" bir durağa uğrayabilir).
+            board_km = haversine_km(stop["lat"], stop["lon"], d.lat, d.lon)
+            seen = at_dest.get(key, [])
+            later = [x for x in seen if x[0] > rem and (x[1].get("distance_m") or 0) / 1000 < board_km]
+
+            def cost(x, rem=rem):  # yolculuk + inişten sonra yürüme: en uygun iniş durağı
+                return (x[0] - rem) * s.avg_minutes_per_stop + walk_min((x[1].get("distance_m") or 0) / 1000)
+
+            after = min(later, default=None, key=cost)
+            if after is None and seen:
+                continue  # canlı veri bu otobüsü varış tarafında gördü ama varışa yaklaşırken değil: ters yönde
             if after is not None:
                 ride_stops, alight_stop = after[0] - rem, after[1]
                 alight = alight_stop.get("name")
