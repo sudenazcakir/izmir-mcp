@@ -162,7 +162,9 @@ async def get_announcements(
     description=(
         "İzmir veri kaynaklarının (ESHOT, eczaneler, Metro, İZBAN, İZDENİZ…) şu an ayakta olup olmadığını söyler. "
         "Bir araç hata döndürdüğünde ya da kullanıcı 'sistem çalışıyor mu' diye sorduğunda kullan. "
-        "Art arda hata veren kaynak bir süre 'down' sayılır ve ona istek atılmaz."
+        "Art arda hata veren kaynak bir süre 'down' sayılır ve ona istek atılmaz. Bazı kaynakların yedeği var: "
+        "Open-Meteo Forecast kapalıyken hava durumu MET Norway'den gelir, yani get_weather yine çalışır. Bir kaynağın "
+        "'down' olması o verinin hiç alınamadığı anlamına gelmeyebilir; kullanıcı veriyi soruyorsa ilgili aracı da çağır."
     ),
     annotations=READ_ONLY,
 )
