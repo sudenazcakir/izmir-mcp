@@ -246,7 +246,10 @@ def _to_part(line_name: str) -> str:
 
 
 def _dest_tokens(d: TripPoint) -> set[str]:
-    """Varış adının ayırt edici kelimeleri ('Ege Üniversitesi' -> {'ege'}, 'Evka - 3' -> {'evka', '3'}). Hat adı bunların HEPSİNİ içermeli."""
+    """Varış adının ayırt edici kelimeleri: 'Ege Üniversitesi' -> {'ege'}, 'Evka - 3' -> {'evka', '3'}.
+
+    Hat adının "nereye" kısmı bunların HEPSİNİ içermeli.
+    """
     n = norm(d.name)
     if not n or n in USER_WORDS:
         return set()
