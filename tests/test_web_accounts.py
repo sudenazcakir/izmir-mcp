@@ -313,3 +313,15 @@ def test_logout_clears_cookie_even_if_db_fails(env, monkeypatch):
         assert r.status_code == 503
         assert "izm_session=" in r.headers.get("set-cookie", "")
         assert not tc.cookies.get("izm_session")
+
+
+def test_successful_logins_do_not_use_auth_limit(env):
+    """Aynı IP'den (ör. okul Wi-Fi'ı) birçok kişi kayıt olup giriş yapabilir; yalnız başarısız denemeler sayılır."""
+    with env.make(auth_rate_limit=3) as tc:
+        for i in range(6):
+            tc.cookies.clear()
+            assert register(tc, email=f"s{i}@example.com").status_code == 200
+            tc.cookies.clear()
+            assert login(tc, email=f"s{i}@example.com").status_code == 200
+        codes = [login(tc, password="yanlis-sifre").status_code for _ in range(4)]
+    assert codes == [401, 401, 401, 429]

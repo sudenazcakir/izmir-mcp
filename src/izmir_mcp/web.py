@@ -215,6 +215,16 @@ class RateLimiter:
         self._trim(q, now)
         return len(q) < self.limit
 
+    def refund(self, key: str) -> None:
+        """Son sayılan isteği geri al (ör. başarılı giriş sınıra sayılmasın)."""
+        q = self.hits.get(key)
+        if q:
+            t = q.pop()
+            try:
+                self.all_hits.remove(t)
+            except ValueError:
+                pass
+
     def allow(self, key: str) -> bool:
         now = time.monotonic()
         self._trim(self.all_hits, now)
@@ -702,9 +712,11 @@ def create_app(
                                  "code": "bad_password"}, status_code=400)
         return email, password
 
-    async def start_session(user_id: str, email: str) -> Response:
+    async def start_session(request: Request, user_id: str, email: str) -> Response:
         assert accounts is not None
         token = await accounts.create_session(user_id, email, settings.session_days)
+        # Yalnız başarısız denemeler sınıra sayılır: aynı Wi-Fi'daki bir sınıf (tek IP) giriş yapabilsin.
+        auth_limiter.refund(client_ip(request))
         resp = JSONResponse({"email": email})
         set_session(resp, token)
         return resp
@@ -717,7 +729,7 @@ def create_app(
         try:
             result = await auth.sign_up(*got)
             if isinstance(result, tuple):
-                return await start_session(*result)
+                return await start_session(request, *result)
         except acc.AuthUnavailable:
             return JSONResponse(ACCOUNTS_DOWN, status_code=503)
         except Exception as e:
@@ -740,7 +752,7 @@ def create_app(
             user = await auth.sign_in(*got)
             if user is None:
                 return JSONResponse(BAD_LOGIN, status_code=401)
-            return await start_session(*user)
+            return await start_session(request, *user)
         except acc.AuthUnavailable:
             return JSONResponse(ACCOUNTS_DOWN, status_code=503)
         except Exception as e:

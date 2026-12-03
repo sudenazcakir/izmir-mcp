@@ -1140,9 +1140,12 @@
     if (what !== "favs") { cloud.chats = []; pending.clear(); saveOk = true; newChat(); }
     syncSeq++;
     // Hesaba sığmadığı için cihazda kalan eski kayıtlar da silinir; yoksa sonraki girişte geri aktarılırlar.
-    try {
-      if (what !== "favs") localStorage.removeItem("izm:chats");
-      if (what !== "chats") localStorage.removeItem("izm:favs");
+    try {  // yalnız bu hesaba ait (ya da sahipsiz) eski kayıtlar; başka hesabın bekleyen kayıtlarına dokunma
+      const owner = localStorage.getItem("izm:legacyOwner");
+      if (!owner || owner === cloud.email) {
+        if (what !== "favs") localStorage.removeItem("izm:chats");
+        if (what !== "chats") localStorage.removeItem("izm:favs");
+      }
     } catch {}
     document.getElementById("manage").open = false;
     drawDrawer(); drawHomeFavs(); focusPanel();
