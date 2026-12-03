@@ -35,7 +35,9 @@ MAX_BUS_OPTIONS = 3
 DEPARTURES_SHOWN = 3
 SERVICE_DAY_START_HOUR = 4  # 00:00-03:59 arası kalkışlar bir önceki günün tarifesine ait
 GENERIC_WORDS = {"metro", "izban", "iskele", "iskelesi", "istasyonu", "istasyon", "aktarma", "akt", "meydan",
-                 "meydani", "vapur", "gar", "terminal", "merkez"}
+                 "meydani", "vapur", "gar", "terminal", "merkez", "universitesi", "universite", "hastanesi",
+                 "hastane", "mahallesi", "mahalle", "caddesi", "cad", "sokak", "kampus", "kampusu", "carsi",
+                 "carsisi", "parki", "park", "sitesi", "sanayi", "koyu", "mah"}
 
 
 def _now_local() -> datetime:
@@ -237,17 +239,18 @@ def _to_part(line_name: str) -> str:
     karşılaştırıldı: 304 yön 1 'TINAZTEPE-KONAK', yön 2 'Konak-Tınaztepe'). Bir hatta iki yön aynı adla gelirse
     bus_options o hat için ada güvenmez.
     """
-    parts = [p for p in line_name.replace("–", "-").split("-") if p.strip()]
+    s = line_name.replace("–", "-")
+    sep = " - " if " - " in s else "-"  # 'KONAK - EVKA-3' -> 'EVKA-3'; boşluksuz 'TINAZTEPE-KONAK' -> 'KONAK'
+    parts = [p for p in s.split(sep) if p.strip()]
     return norm(parts[-1]) if len(parts) > 1 else ""
 
 
 def _dest_tokens(d: TripPoint) -> set[str]:
-    words = set()
-    for s in (d.name, d.query):
-        n = norm(s)
-        if n and n not in USER_WORDS:
-            words |= {w for w in n.split() if len(w) >= 4 and w not in GENERIC_WORDS}
-    return words
+    """Varış adının ayırt edici kelimeleri ('Ege Üniversitesi' -> {'ege'}). Hat adı bunların HEPSİNİ içermeli."""
+    n = norm(d.name)
+    if not n or n in USER_WORDS:
+        return set()
+    return {w for w in n.split() if len(w) >= 2 and w not in GENERIC_WORDS}
 
 
 async def _stops_with_buses(pt: TripPoint) -> list[tuple[dict, list[dict]]]:
@@ -314,7 +317,7 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
                 alight = alight_stop.get("name")
                 walk_from = walk_min((alight_stop.get("distance_m") or 0) / 1000)
                 ride = round(ride_stops * s.avg_minutes_per_stop)
-            elif line not in ambiguous and tokens and (to := _to_part(name)) and any(t in to.split() for t in tokens):
+            elif line not in ambiguous and tokens and (to := _to_part(name)) and tokens <= set(to.split()):
                 km = haversine_km(stop["lat"], stop["lon"], d.lat, d.lon)
                 ride = max(1, round(km * s.road_factor / s.avg_bus_speed_kmh * 60))
                 walk_from = 0 if d.kind in ("district", "stop") else walk_min(0.3)

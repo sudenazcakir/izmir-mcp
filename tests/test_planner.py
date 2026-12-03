@@ -222,6 +222,8 @@ async def test_far_trip_has_no_walk_option(schedules, no_buses):
 
 def test_to_part():
     assert planner._to_part("TINAZTEPE - KONAK") == "konak"
+    assert planner._to_part("TINAZTEPE-KONAK") == "konak"
+    assert planner._to_part("KONAK - EVKA-3") == "evka 3"
     assert planner._to_part("TINAZTEPE LOZAN MEYDANI") == ""
 
 
@@ -282,3 +284,15 @@ async def test_bus_seen_reaching_destination_first_is_dropped(schedules, buca_ko
     buca_konak_buses["10036"].append(_bus("888", "TINAZTEPE - KONAK", 9, 2))
     r = await plan_transit_trip("Buca", "Konak", now=WED_EVENING)
     assert all(o.line != "888" for o in r.options)
+
+
+def test_dest_tokens_need_every_distinctive_word():
+    from izmir_mcp.models import TripPoint
+
+    ege = TripPoint(query="Ege Üniversitesi", name="Ege Üniversitesi", kind="metro", lat=38.46, lon=27.23)
+    tokens = planner._dest_tokens(ege)
+    assert tokens == {"ege"}
+    assert not tokens <= set(planner._to_part("BORNOVA - DOKUZ EYLÜL ÜNİVERSİTESİ").split())
+    assert tokens <= set(planner._to_part("KONAK - EGE ÜNİVERSİTESİ").split())
+    deu = TripPoint(query="x", name="Dokuz Eylül Üniversitesi Hastanesi", kind="metro", lat=38.39, lon=27.04)
+    assert not planner._dest_tokens(deu) <= set(planner._to_part("KONAK - TEPECİK HASTANESİ").split())
