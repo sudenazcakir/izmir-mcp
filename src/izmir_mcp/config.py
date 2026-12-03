@@ -41,13 +41,23 @@ class Settings(BaseSettings):
     chat_model: str = "claude-haiku-5-5"
     chat_effort: str = "low"  # low | medium | high: sohbet için low hızlı ve ucuz
     chat_max_tokens: int = 2048
-    chat_rate_limit: int = 20  # IP başına, 10 dakikada en fazla bu kadar soru
+    chat_rate_limit: int = 20  # kullanıcı başına, 10 dakikada en fazla bu kadar soru
     chat_global_rate_limit: int = 200  # tüm IP'ler toplamı, 10 dakikada (harcama tavanı)
     # /mcp ucunu koruyan paylaşılan anahtar. Boşsa /mcp herkese açıktır (yalnız yerelde böyle bırak).
     mcp_api_key: str | None = None
     # Claude API'nin MCP sunucumuza ulaşacağı herkese açık adres. Render bunu RENDER_EXTERNAL_URL olarak kendisi verir.
     public_base_url: str | None = None
     render_external_url: str | None = None
+
+    # Kullanıcı hesapları (Supabase Auth). SUPABASE_URL + SUPABASE_ANON_KEY + DATABASE_URL üçü de gerekir.
+    supabase_url: str | None = None
+    supabase_anon_key: str | None = None  # publishable/anon anahtar; yalnız sunucuda durur, sayfaya gitmez
+    session_days: int = 14
+    auth_rate_limit: int = 10  # IP başına, 10 dakikada giriş + kayıt denemesi
+
+    @property
+    def accounts_configured(self) -> bool:
+        return bool(self.supabase_url and self.supabase_anon_key and self.database_url)
 
     @property
     def mcp_public_url(self) -> str | None:

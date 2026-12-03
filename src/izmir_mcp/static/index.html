@@ -194,6 +194,32 @@
   .manage button { font: inherit; font-size: 13px; text-align: left; color: var(--error); background: none; border: 1px solid var(--line);
     border-radius: 10px; padding: 7px 10px; cursor: pointer; }
   .manage button:hover { background: color-mix(in srgb, var(--error) 8%, transparent); }
+  .acct { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .acct span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acct button { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--fg); background: none; border: 1px solid var(--line);
+    border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+  .save-note { color: var(--error); margin: 0 0 8px; }
+  /* Giriş ekranı: oturum yokken tek görünen şey. Uygulama arkada kilitli (inert). */
+  body.auth-wait > header, body.auth-wait > main, body.auth-wait > form#form, body.auth-wait .drawer { visibility: hidden; }
+  .auth { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 20px; overflow-y: auto;
+    background: var(--bg); }
+  .auth[hidden] { display: none; }
+  .auth-card { position: static; width: min(100%, 380px); padding: 24px; display: grid; gap: 12px; background: var(--solid);
+    border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); }
+  .auth-card h2 { margin: 0; font-size: 21px; letter-spacing: -.01em; }
+  .auth-card p { margin: 0; color: var(--muted); font-size: 14px; }
+  .auth-card label { display: grid; gap: 4px; font-size: 13.5px; font-weight: 600; }
+  .auth-card input { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; }
+  .auth-card input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .auth-card .hint { font-weight: 400; color: var(--muted); font-size: 12.5px; }
+  .auth-card .go { font: inherit; font-weight: 600; color: var(--accent-ink); border: 0; border-radius: 12px; padding: 10px; cursor: pointer;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .auth-card .go:disabled { opacity: .6; cursor: default; }
+  .auth-card .switch { font: inherit; font-size: 14px; color: var(--accent); background: none; border: 0; cursor: pointer; padding: 2px; }
+  .auth-card .msg-line { min-height: 1.2em; font-size: 13.5px; color: var(--error); }
+  .auth-card .msg-line.ok { color: var(--accent); }
+  .auth-top { display: flex; align-items: center; gap: 10px; }
+  .auth-top .side-brand { flex: 1; }
   .star { flex: none; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--muted); background: var(--solid);
     border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
   .star.on { color: #b45309; border-color: #f59e0b; background: #fff7e6; }
@@ -280,7 +306,7 @@
     box-shadow: 0 1px 4px rgba(0,0,0,.4); font-size: 12px; line-height: 18px; text-align: center; }
 </style>
 </head>
-<body>
+<body class="auth-wait">
 <svg class="tower" viewBox="0 0 200 420" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
   <!-- Konak Saat Kulesi, sade çizim -->
   <path d="M100 8v26"/><circle cx="100" cy="40" r="5"/><path d="M76 92c4-26 16-42 24-46 8 4 20 20 24 46"/>
@@ -294,6 +320,22 @@
   <path d="M58 385v-46a12 12 0 0 1 24 0v46m18 0v-46a12 12 0 0 1 24 0v46"/><path d="M118 385v-46a12 12 0 0 1 24 0v46"/>
   <path d="M48 322h104"/><path d="M34 385h132v10H34zM24 395h152v12H24z"/>
 </svg>
+<div class="auth" id="auth" hidden>
+  <form class="auth-card" id="auth-form" novalidate>
+    <div class="auth-top">
+      <div class="side-brand"><span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2v2.5"/><path d="M9.5 8c.4-2 1.4-3.2 2.5-3.6 1.1.4 2.1 1.6 2.5 3.6"/><path d="M9 8h6v3H9z"/><rect x="8.5" y="11" width="7" height="5"/><circle cx="12" cy="13.5" r="1.4"/><path d="M7 16h10v6H7z"/><path d="M5 22h14"/></svg></span>CityMate</div>
+      <label class="lang" title="Dil · Language"><select id="auth-lang" aria-label="Dil · Language"><option value="tr">TR</option><option value="en">EN</option></select></label>
+    </div>
+    <h2 id="auth-title" data-i18n="authLogin">Giriş yap</h2>
+    <p data-i18n="authSub">Favorilerin ve sohbetlerin hesabında saklanır, her cihazda görünür.</p>
+    <label><span data-i18n="email">E-posta</span><input id="auth-email" type="email" name="email" autocomplete="email" required maxlength="254"></label>
+    <label><span data-i18n="password">Şifre</span><input id="auth-pass" type="password" name="password" autocomplete="current-password" required minlength="8" maxlength="72">
+      <span class="hint" id="auth-pass-hint" data-i18n="passHint" hidden>En az 8 karakter</span></label>
+    <div class="msg-line" id="auth-msg" role="alert" aria-live="assertive"></div>
+    <button class="go" id="auth-go" type="submit" data-i18n="authLogin">Giriş yap</button>
+    <button class="switch" id="auth-switch" type="button" data-i18n="toSignup">Hesabın yok mu? Hesap oluştur</button>
+  </form>
+</div>
 <header>
   <div class="wrap">
     <button class="icon-btn" id="open-drawer" type="button" data-i18n-attr="aria-label:menu" aria-label="Sohbetler ve favoriler"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span class="badge" id="fav-count" hidden></span></button>
@@ -336,8 +378,9 @@
     </section>
   </div>
   <div class="side-foot">
+    <div class="acct"><span id="acct-email"></span><button type="button" id="logout" data-i18n="logout">Çıkış yap</button></div>
     <details id="manage">
-      <summary><span data-i18n="storedHere">🔒 Kayıtların yalnız bu cihazda</span><u data-i18n="manage">Yönet</u></summary>
+      <summary><span data-i18n="storedHere">☁️ Kayıtların hesabında</span><u data-i18n="manage">Yönet</u></summary>
       <div class="manage">
         <button type="button" data-wipe="chats" data-i18n="wipeChats">Sohbetleri sil</button>
         <button type="button" data-wipe="favs" data-i18n="wipeFavs">Favorileri sil</button>
@@ -605,6 +648,7 @@
         const res = await fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ token: live.token }) });
         if (stopped) return;
+        if (res.status === 401) { stopMine(); box._status("liveExpired", true); showAuth("a_auth_required"); return; }
         if (res.status === 403) {
           stopMine(); box._status("liveExpired", true); return;
         }
@@ -679,7 +723,8 @@
   let busy = false;
   const welcomeTpl = document.getElementById("welcome").cloneNode(true);
 
-  // ---- Cihazda saklama (localStorage). Hesap yok, sunucuya gönderilmez. Erişilemezse sessizce bellekte kalır.
+  // ---- Cihazda saklama (localStorage): yalnız dil ve arayüz ayarları. Favoriler ve sohbetler hesapta (aşağıda).
+  // Erişilemezse sessizce bellekte kalır.
   const mem = {}, unsaved = new Set();
   const store = {
     // Önce localStorage okunur (başka sekmenin yazdıkları da görünsün). Son yazması başarısız olan anahtar için
@@ -694,17 +739,24 @@
       try { localStorage.setItem("izm:" + k, JSON.stringify(v)); unsaved.delete(k); return true; }
       catch { unsaved.add(k); return false; }
     },
-    del(k) { delete mem[k]; unsaved.delete(k); try { localStorage.removeItem("izm:" + k); } catch {} },
-    wipe() { unsaved.clear(); for (const k of Object.keys(mem)) delete mem[k];
-      try { Object.keys(localStorage).filter(k => k.startsWith("izm:") && k !== "izm:lang").forEach(k => localStorage.removeItem(k)); } catch {} },
   };
+  // ---- Hesap: favoriler ve sohbetler sunucuda, kullanıcıya bağlı. Oturum HttpOnly çerezde (JS göremez).
+  const cloud = { email: null, favs: null, chats: [] };
+  try { localStorage.removeItem("izm:favs"); localStorage.removeItem("izm:chats"); } catch {}  // eski cihaz kayıtları
+  async function api(path, method, body) {
+    const res = await fetch(path, { method: method || "GET",
+      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    if (res.status === 401 && !path.startsWith("/api/auth/")) showAuth("a_auth_required");
+    return res;
+  }
   // ---- Dil: Türkçe ve İngilizce. İlk açılışta tarayıcı diline bakılır, seçim bu cihazda saklanır.
   const I18N = {
     tr: {
       menu: "Sohbetler ve favoriler", tagline: "Açık veriyle otobüs, yol tarifi, eczane, hava", city: "Şehir",
       cityMore: "Diğer şehirler yakında", closeMenu: "Menüyü kapat", newChat: "Yeni sohbet", search: "Ara",
       searchPh: "Sohbet ya da favori ara…", favs: "Favoriler", chats: "Son sohbetler",
-      storedHere: "🔒 Kayıtların yalnız bu cihazda", manage: "Yönet", wipeChats: "Sohbetleri sil",
+      storedHere: "☁️ Kayıtların hesabında", manage: "Yönet", wipeChats: "Sohbetleri sil",
       wipeFavs: "Favorileri sil", wipeAll: "Hepsini sil (sohbetler ve favoriler)",
       hero: "Merhaba, <span>İzmir'de</span> bugün<br>neye ihtiyacın var?",
       heroP: "Otobüsler, nöbetçi eczaneler, hava durumu ve yol tarifi için sor. Cevaplar İzmir Büyükşehir açık verisinden.",
@@ -717,7 +769,7 @@
       ex7: "Bugün Konak'ta ne giysem? Sabah, öğle, akşam", ex8: "Bornova'da hava kalitesi nasıl, akşam dışarı çıkılır mı?",
       locUse: "📍 Konumumu kullan", locOn: "📍 Konum açık", locHint: "Yakındaki eczane, durak ve yol tarifi için",
       locOff: "Konum kapalı", locNo: "Tarayıcın konum paylaşmayı desteklemiyor.", locGetting: "Konum alınıyor…",
-      locShared: "Konum sadece soruyla birlikte gider, hiçbir yerde saklanmaz. Cevap metni bu cihazdaki sohbet kaydında durabilir. Kapatmak için tekrar bas.",
+      locShared: "Konum sadece soruyla birlikte gider, hiçbir yerde saklanmaz. Cevap metni hesabındaki sohbet kaydında durabilir. Kapatmak için tekrar bas.",
       locDenied: "Konum izni verilmedi. İlçe adını yazarak da sorabilirsin.",
       qPh: "Sorunu yaz…", qLabel: "Soru", ask: "Sor",
       foot: "Varış süreleri tahminidir. Cevaplar yapay zekâ tarafından üretilir, önemli bilgileri teyit et.",
@@ -745,12 +797,23 @@
       hint_weather: "Hava cevabının altındaki ☆ ile ilçe ekle.",
       del: "Sil", delFav: "{n} favorisini sil", delChat: "{n} sohbetini sil", askTitle: "Sor:",
       noFavMatch: "Eşleşen favori yok.", noChatMatch: "Eşleşen sohbet yok.", chatsHint: "Sorduğun sorular burada otomatik saklanır.",
-      storeFull: "Bu cihazda yer kalmadı ya da kayıt kapalı. Sohbetlerin bir kısmı yalnız sayfa açıkken duruyor.",
-      wipe_chats: "Bu cihazdaki tüm sohbetler silinsin mi?", wipe_favs: "Bu cihazdaki tüm favoriler silinsin mi?",
-      wipe_all: "Bu cihazdaki tüm sohbetler ve favoriler silinsin mi?", noUndo: "Bu geri alınamaz.",
+      saveFail: "Son değişiklik hesabına kaydedilemedi. İnternet bağlantını kontrol et, bir sonraki cevapta tekrar denenecek.",
+      wipe_chats: "Hesabındaki tüm sohbetler silinsin mi?", wipe_favs: "Hesabındaki tüm favoriler silinsin mi?",
+      wipe_all: "Hesabındaki tüm sohbetler ve favoriler silinsin mi?", noUndo: "Bu geri alınamaz.",
+      authLogin: "Giriş yap", authSignup: "Hesap oluştur", authSub: "Favorilerin ve sohbetlerin hesabında saklanır, her cihazda görünür.",
+      email: "E-posta", password: "Şifre", passHint: "En az 8 karakter", logout: "Çıkış yap",
+      toSignup: "Hesabın yok mu? Hesap oluştur", toLogin: "Hesabın var mı? Giriş yap", authBusy: "Bekle…",
+      a_bad_login: "E-posta ya da şifre hatalı.", a_exists: "Kayıt yapılamadı. Bu e-postayla hesabın varsa giriş yap.",
+      a_rejected: "Kayıt yapılamadı. Başka bir şifre ya da e-posta dene.", a_bad_email: "Geçerli bir e-posta adresi yaz.",
+      a_bad_password: "Şifre 8-72 karakter olmalı.", a_too_many: "Çok fazla deneme yapıldı, birkaç dakika sonra tekrar dene.",
+      a_accounts_down: "Hesap sistemine şu an ulaşılamıyor, biraz sonra tekrar dene.",
+      a_accounts_off: "Hesap sistemi henüz yapılandırılmadı.", a_confirm: "Hesabın oluşturuldu. E-postana gelen bağlantıya tıkla, sonra giriş yap.",
+      a_auth_required: "Oturumun sona erdi, tekrar giriş yap. Son değişikliğin kaydedilmemiş olabilir.",
+      a_net: "Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.", a_generic: "Bir sorun oluştu, tekrar dener misin?",
       hadLive: "🚌 Bu cevapta canlı otobüs haritası vardı. Güncel konumlar için soruyu tekrar sor.",
       yourFavs: "⭐ Favorilerin", writing: "Cevap yazılıyor",
       errGeneric: "Bir sorun oluştu, tekrar dener misin?", errNet: "Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.",
+      err401: "Devam etmek için giriş yap.",
       err429: "Çok fazla soru sordun, birkaç dakika sonra tekrar dene.",
       err400: "Geçersiz istek (soru çok uzun olabilir).",
       err503: "Asistan şu an çok yoğun, biraz sonra tekrar dene.",
@@ -761,7 +824,7 @@
       menu: "Chats and favorites", tagline: "Buses, directions, pharmacies and weather from open data", city: "City",
       cityMore: "More cities coming soon", closeMenu: "Close menu", newChat: "New chat", search: "Search",
       searchPh: "Search chats or favorites…", favs: "Favorites", chats: "Recent chats",
-      storedHere: "🔒 Saved only on this device", manage: "Manage", wipeChats: "Delete chats",
+      storedHere: "☁️ Saved to your account", manage: "Manage", wipeChats: "Delete chats",
       wipeFavs: "Delete favorites", wipeAll: "Delete everything (chats and favorites)",
       hero: "Hi! What do you need<br>in <span>İzmir</span> today?",
       heroP: "Ask about buses, on-duty pharmacies, the weather and directions. Answers come from İzmir Metropolitan Municipality open data.",
@@ -775,7 +838,7 @@
       ex8: "How is the air quality in Bornova, is it OK to go out this evening?",
       locUse: "📍 Use my location", locOn: "📍 Location on", locHint: "For nearby pharmacies, stops and directions",
       locOff: "Location off", locNo: "Your browser can't share your location.", locGetting: "Getting your location…",
-      locShared: "Your location is only sent with your question and never stored. The answer text may stay in the chat history on this device. Tap again to turn it off.",
+      locShared: "Your location is only sent with your question and never stored. The answer text may stay in the chat history in your account. Tap again to turn it off.",
       locDenied: "Location permission was not given. You can also type a district name.",
       qPh: "Type your question…", qLabel: "Question", ask: "Ask",
       foot: "Arrival times are estimates. Answers are generated by AI, so double-check anything important.",
@@ -803,12 +866,23 @@
       hint_weather: "Add a district with ☆ under a weather answer.",
       del: "Delete", delFav: "Delete favorite {n}", delChat: "Delete chat {n}", askTitle: "Ask:",
       noFavMatch: "No matching favorites.", noChatMatch: "No matching chats.", chatsHint: "Your questions are saved here automatically.",
-      storeFull: "This device is out of space or saving is turned off. Some chats only last while the page is open.",
-      wipe_chats: "Delete all chats on this device?", wipe_favs: "Delete all favorites on this device?",
-      wipe_all: "Delete all chats and favorites on this device?", noUndo: "This can't be undone.",
+      saveFail: "Your last change couldn't be saved to your account. Check your connection; it will be retried after the next answer.",
+      wipe_chats: "Delete all chats in your account?", wipe_favs: "Delete all favorites in your account?",
+      wipe_all: "Delete all chats and favorites in your account?", noUndo: "This can't be undone.",
+      authLogin: "Log in", authSignup: "Create account", authSub: "Your favorites and chats are saved to your account and show up on every device.",
+      email: "Email", password: "Password", passHint: "At least 8 characters", logout: "Log out",
+      toSignup: "No account? Create one", toLogin: "Have an account? Log in", authBusy: "Please wait…",
+      a_bad_login: "Wrong email or password.", a_exists: "Couldn't sign up. If you already have an account with this email, log in.",
+      a_rejected: "Couldn't sign up. Try a different password or email.", a_bad_email: "Enter a valid email address.",
+      a_bad_password: "The password must be 8-72 characters.", a_too_many: "Too many attempts, please try again in a few minutes.",
+      a_accounts_down: "The account service can't be reached right now, please try again shortly.",
+      a_accounts_off: "Accounts aren't set up yet.", a_confirm: "Your account was created. Click the link in your email, then log in.",
+      a_auth_required: "Your session ended, please log in again. Your last change may not have been saved.",
+      a_net: "Couldn't reach the server. Check your internet connection.", a_generic: "Something went wrong, could you try again?",
       hadLive: "🚌 This answer had a live bus map. Ask again for current positions.",
       yourFavs: "⭐ Your favorites", writing: "Writing an answer",
       errGeneric: "Something went wrong, could you try again?", errNet: "Couldn't reach the server. Check your internet connection.",
+      err401: "Log in to continue.",
       err429: "You've asked a lot of questions, please try again in a few minutes.",
       err400: "Invalid request (the question may be too long).",
       err503: "The assistant is very busy right now, please try again shortly.",
@@ -833,7 +907,7 @@
   // Saklanan veri elle ya da eski bir sürümle bozulmuş olabilir: biçimi tutmayan kayıtlar atlanır.
   const str = v => typeof v === "string", num = v => typeof v === "number" && isFinite(v);
   function loadFavs() {
-    const o = store.get("favs", {}), out = {};
+    const o = cloud.favs || {}, out = {};
     for (const kind of ["stops", "lines", "pharmacies", "weather"]) {
       const seen = new Set();
       out[kind] = (o && Array.isArray(o[kind]) ? o[kind] : []).filter(f => f && str(f.key)).map(f =>
@@ -844,7 +918,7 @@
     return out;
   }
   function loadChats() {
-    const a = store.get("chats", []);
+    const a = cloud.chats;
     return (Array.isArray(a) ? a : []).filter(c => c && str(c.id) && str(c.title) && num(c.at) && Array.isArray(c.msgs) &&
       c.msgs.every(m => m && (m.role === "user" || m.role === "assistant") && str(m.content)));
   }
@@ -890,7 +964,7 @@
     favs = loadFavs();
     const i = favs[kind].findIndex(f => f.key === item.key);
     if (i >= 0) favs[kind].splice(i, 1); else favs[kind] = [item, ...favs[kind]].slice(0, FAV_MAX);
-    store.set("favs", favs); drawDrawer(); drawHomeFavs(); refreshStars();
+    cloud.favs = favs; pushFavs(); drawDrawer(); drawHomeFavs(); refreshStars();
   }
   function refreshStars() {
     document.querySelectorAll(".star[data-kind]").forEach(b => {
@@ -899,15 +973,9 @@
       b.textContent = on ? t("saved") : t("save");
     });
   }
-  // Başka sekmede değişince bu sekme de güncellensin, birbirinin üstüne yazmasın.
-  window.addEventListener("storage", e => {
-    if (e.key === "izm:favs" || e.key === null) { favs = loadFavs(); drawHomeFavs(); refreshStars(); }
-    if (e.key === null || e.key === "izm:chats") {
-      // Açık sohbet başka sekmede silindiyse bu sekme onu yeniden kaydetmesin.
-      if (chatId && !loadChats().some(c => c.id === chatId)) { chatId = null; transcript = []; }
-    }
-    if (e.key === null || e.key.startsWith("izm:")) drawDrawer();
-  });
+  // Başka cihazda ya da sekmede yapılan değişiklikler: sekmeye geri dönülünce hesaptan yeniden okunur.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && cloud.email) syncFromCloud(); });
+  window.addEventListener("storage", e => { if (e.key === null || e.key.startsWith("izm:")) drawDrawer(); });
   document.addEventListener("click", e => {
     const b = e.target.closest(".star"); if (!b) return;
     try { toggleFav(b.dataset.kind, JSON.parse(decodeURIComponent(b.dataset.fav))); } catch {}
@@ -1002,8 +1070,8 @@
           : '<div class="empty sub">' + hint + "</div>");
     }).join("") || '<div class="empty">' + t("noFavMatch") + "</div>";
     const chats = loadChats().map((c, i) => [c, i]).filter(([c]) => hit(c.title));
-    document.getElementById("chat-list").innerHTML = (storeOk ? "" :
-      '<div class="empty">' + t("storeFull") + "</div>") +
+    document.getElementById("chat-list").innerHTML = (saveOk ? "" :
+      '<div class="empty save-note">' + t("saveFail") + "</div>") +
       (chats.length ? chats.map(([c, i]) => { const on = c.id === chatId;
         return '<div class="row' + (on ? " on" : "") + '"><button class="row-go" type="button" data-chat="' + i + '"' +
           (on ? ' aria-current="true"' : "") + ' title="' + esc(c.title) + '"><span class="t">' + esc(c.title) + "</span></button>" +
@@ -1030,7 +1098,7 @@
       drawerEl.querySelector('[data-cat="' + t.dataset.cat + '"]')?.focus(); return; }
     if (t.dataset.wipe) { wipe(t.dataset.wipe); return; }
     if (t.dataset.del) {
-      favs = loadFavs(); favs[t.dataset.del].splice(+t.dataset.i, 1); store.set("favs", favs);
+      favs = loadFavs(); favs[t.dataset.del].splice(+t.dataset.i, 1); cloud.favs = favs; pushFavs();
       drawDrawer(); drawHomeFavs(); refreshStars();
       (drawerEl.querySelector("#fav-list .row-go") || document.getElementById("new-chat")).focus();
     }
@@ -1039,7 +1107,8 @@
       // Zaten açık olan sohbete basınca yeniden açma: bekleyen cevap kaybolmasın.
       if (c && c.id !== chatId) openChat(c); if (wide.matches) q.focus(); }
     else if (t.dataset.delchat) {
-      const chats = loadChats(); const [gone] = chats.splice(+t.dataset.delchat, 1); store.set("chats", chats);
+      const chats = loadChats(); const [gone] = chats.splice(+t.dataset.delchat, 1); cloud.chats = chats;
+      if (gone) api("/api/chats/" + gone.id, "DELETE").then(r => { if (!r.ok) syncFromCloud(); }).catch(() => {});
       drawDrawer(); focusPanel();
       if (gone && gone.id === chatId) newChat();  // açık sohbet silindiyse tekrar kaydedilmesin
     }
@@ -1048,15 +1117,34 @@
   // Kayıtları ayrı ayrı silebilme: yalnız sohbetler, yalnız favoriler ya da hepsi.
   function wipe(what) {
     if (!["chats", "favs", "all"].includes(what) || !confirm(t("wipe_" + what) + " " + t("noUndo"))) return;
-    if (what === "all") store.wipe(); else store.del(what);
-    if (what !== "chats") { favs = { stops: [], lines: [], pharmacies: [], weather: [] }; refreshStars(); }
-    if (what !== "favs") { storeOk = true; newChat(); }
+    api("/api/data?what=" + what, "DELETE").then(r => { if (!r.ok) syncFromCloud(); })
+      .catch(() => { saveOk = false; drawDrawer(); });
+    if (what !== "chats") { cloud.favs = null; favs = loadFavs(); refreshStars(); }
+    if (what !== "favs") { cloud.chats = []; saveOk = true; newChat(); }
     document.getElementById("manage").open = false;
     drawDrawer(); drawHomeFavs(); focusPanel();
   }
 
-  // Sohbet kaydı: her cevaptan sonra bu cihazda güncellenir. Canlı harita jetonu saklanmaz.
-  let chatId = null, transcript = [], storeOk = true, gen = 0, savedAt = 0;
+  // Sohbet kaydı: her cevaptan sonra hesaba yazılır. Canlı harita jetonu saklanmaz.
+  let chatId = null, transcript = [], saveOk = true, gen = 0, savedAt = 0;
+  // Ekran hemen güncellenir; sunucuya yazma başarısızsa kısa uyarı gösterilir ve hesaptaki hali yeniden okunur.
+  function pushFavs() {
+    api("/api/favs", "PUT", { favs }).then(r => { saveOk = r.ok || r.status === 401; if (!r.ok) syncFromCloud(); drawDrawer(); })
+      .catch(() => { saveOk = false; drawDrawer(); });
+  }
+  async function syncFromCloud() {
+    try {
+      const res = await api("/api/data"); if (!res.ok) return false;
+      const d = await res.json();
+      cloud.favs = d && typeof d.favs === "object" ? d.favs : null;
+      cloud.chats = d && Array.isArray(d.chats) ? d.chats : [];
+    } catch { return false; }
+    favs = loadFavs();
+    // Açık sohbet başka cihazda silindiyse bu sayfa onu yeniden kaydetmesin.
+    if (chatId && !loadChats().some(c => c.id === chatId)) { chatId = null; transcript = []; cur.set(null); }
+    drawDrawer(); drawHomeFavs(); refreshStars();
+    return true;
+  }
   function saveChat() {
     if (!transcript.length) return;
     const chats = loadChats();
@@ -1068,12 +1156,11 @@
     savedAt = Date.now();
     const entry = { id: chatId, title, at: savedAt,
       msgs: transcript.slice(-CHAT_MSGS) };
-    const list = [entry, ...chats.filter(c => c.id !== chatId)].slice(0, CHAT_MAX);
-    // Yer yetmezse cihaza en eski sohbetler olmadan yazılır; tam liste bu oturumda bellekte kalır.
-    let n = list.length;
-    while (!store.set("chats", list.slice(0, n)) && n > 1) n--;
-    storeOk = n === list.length && !unsaved.has("chats");
-    if (!storeOk) { mem.chats = list; unsaved.add("chats"); }
+    cloud.chats = [entry, ...chats.filter(c => c.id !== chatId)].slice(0, CHAT_MAX);
+    // Başarısız olursa bir sonraki cevapta sohbetin tamamı yeniden gönderilir.
+    api("/api/chats/" + chatId, "PUT", { title, at: savedAt, msgs: entry.msgs })
+      .then(r => { saveOk = r.ok || r.status === 401; drawDrawer(); })
+      .catch(() => { saveOk = false; drawDrawer(); });
     drawDrawer();
   }
   function stopLive() {
@@ -1144,6 +1231,7 @@
         body: JSON.stringify({ messages: history.slice(-12), lang, ...(userLoc ? { location: userLoc } : {}) }),
       }).catch(err => { netDown = true; throw err; });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) showAuth("a_auth_required");
       if (myGen !== gen) return;  // kullanıcı bu arada başka sohbete geçti: cevabı oraya yazma
       if (!res.ok || typeof data.answer !== "string") {
         const key = I18N.en["err" + res.status] ? "err" + res.status : "errGeneric";
@@ -1198,13 +1286,85 @@
     log.querySelectorAll("[data-err]").forEach(x => { x.textContent = lang === "tr" && x.dataset.srv ? x.dataset.srv : t(x.dataset.err); });
     document.querySelectorAll(".live").forEach(x => x._i18n?.());
     scroll.scrollTop = top;
+    drawAuth();
   }
   langSel.addEventListener("change", () => { store.set("lang", langSel.value); setLang(langSel.value); });
   window.addEventListener("storage", e => {
     if (e.key === "izm:lang") { const l = store.get("lang", null); if ((l === "tr" || l === "en") && l !== lang) setLang(l); }
   });
+
+  // ---- Giriş ekranı: oturum yoksa sayfanın geri kalanı kilitli (inert) ve gizli.
+  const authEl = document.getElementById("auth"), authForm = document.getElementById("auth-form"),
+    authEmail = document.getElementById("auth-email"), authPass = document.getElementById("auth-pass"),
+    authMsg = document.getElementById("auth-msg"), authGo = document.getElementById("auth-go"),
+    authSwitch = document.getElementById("auth-switch"), authLang = document.getElementById("auth-lang");
+  let signup = false, authMsgKey = "";
+  function drawAuth() {
+    const k = signup ? "authSignup" : "authLogin";
+    document.getElementById("auth-title").dataset.i18n = k;
+    authGo.dataset.i18n = k; authSwitch.dataset.i18n = signup ? "toLogin" : "toSignup";
+    authPass.autocomplete = signup ? "new-password" : "current-password";
+    document.getElementById("auth-pass-hint").hidden = !signup;
+    applyI18n(authEl); authLang.value = lang;
+    authMsg.textContent = authMsgKey ? t(authMsgKey) : "";
+    authMsg.classList.toggle("ok", authMsgKey === "a_confirm");
+  }
+  function lockApp(locked) {
+    for (const el of document.querySelectorAll("body > header, body > main, body > form, #drawer, #scrim")) el.inert = locked;
+    if (!locked) sidebarMode();
+  }
+  function showAuth(key) {
+    if (!authEl.hidden) { if (key) authMsgKey = key; drawAuth(); return; }
+    stopLive(); openDrawer(false);
+    authMsgKey = key || ""; signup = false;
+    document.body.classList.add("auth-wait"); authEl.hidden = false; lockApp(true);
+    drawAuth(); authEmail.focus();
+  }
+  async function enterApp(email) {
+    const other = cloud.email !== null && cloud.email !== email;
+    cloud.email = email; document.getElementById("acct-email").textContent = email;
+    await syncFromCloud();
+    authEl.hidden = true; authPass.value = ""; authMsgKey = "";
+    document.body.classList.remove("auth-wait"); lockApp(false);
+    if (other) newChat();
+  }
+  authForm.addEventListener("submit", async e => {
+    e.preventDefault(); if (authGo.disabled) return;
+    const email = authEmail.value.trim(), password = authPass.value;
+    if (!email || !authEmail.checkValidity()) { authMsgKey = "a_bad_email"; drawAuth(); authEmail.focus(); return; }
+    if (password.length < 8 || password.length > 72) { authMsgKey = "a_bad_password"; drawAuth(); authPass.focus(); return; }
+    authGo.disabled = true; authGo.textContent = t("authBusy"); authMsg.textContent = "";
+    try {
+      const res = await api(signup ? "/api/auth/register" : "/api/auth/login", "POST", { email, password });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && typeof d.email === "string") { await enterApp(d.email); return; }
+      if (res.status === 202) { signup = false; authMsgKey = "a_confirm"; }
+      else authMsgKey = typeof d.code === "string" && I18N.tr["a_" + d.code] ? "a_" + d.code : "a_generic";
+    } catch { authMsgKey = "a_net"; }
+    finally { authGo.disabled = false; drawAuth(); }
+  });
+  authSwitch.addEventListener("click", () => { signup = !signup; authMsgKey = ""; drawAuth(); authEmail.focus(); });
+  authLang.addEventListener("change", () => { store.set("lang", authLang.value); setLang(authLang.value); });
+  document.getElementById("logout").addEventListener("click", async () => {
+    try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
+    cloud.email = null; cloud.favs = null; cloud.chats = []; favs = loadFavs(); saveOk = true;
+    newChat(); refreshStars(); drawDrawer(); showAuth("");
+  });
+
   setLang(lang);
-  { const id = cur.get(), c = id && loadChats().find(x => x.id === id); if (c) openChat(c); }
+  // Açılış: oturum varsa hesaptaki veriler yüklenir ve bu sekmede açık olan sohbet geri gelir; yoksa giriş ekranı.
+  (async () => {
+    try {
+      const res = await fetch("/api/me");
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && typeof d.email === "string") {
+        await enterApp(d.email);
+        const id = cur.get(), c = id && loadChats().find(x => x.id === id); if (c) openChat(c);
+        return;
+      }
+      showAuth(res.status === 401 ? "" : typeof d.code === "string" && I18N.tr["a_" + d.code] ? "a_" + d.code : "a_generic");
+    } catch { showAuth("a_net"); }
+  })();
 })();
 </script>
 </body>

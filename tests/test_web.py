@@ -1,10 +1,12 @@
+import asyncio
 import json
 from types import SimpleNamespace as NS
 
 import pytest
 from starlette.requests import Request
-from starlette.testclient import TestClient
+from starlette.testclient import TestClient as _TestClient
 
+from izmir_mcp.accounts import MemoryAccountStore
 from izmir_mcp.config import Settings
 from izmir_mcp.web import (
     MAX_HISTORY_CHARS,
@@ -13,13 +15,29 @@ from izmir_mcp.web import (
     RateLimiter,
     clean_history,
     client_ip,
-    create_app,
     extract_places,
     extract_trip,
     extract_weather,
     live_payload,
     parse_location,
 )
+from izmir_mcp.web import create_app as _create_app
+
+
+def create_app(s=None, client=None, **kw):
+    """Sohbet ve canlı harita giriş istediği için testler hazır bir oturumla çalışır (hesap uçları
+    test_web_accounts.py'de)."""
+    store = MemoryAccountStore()
+    app = _create_app(s, client, auth=object(), accounts=store, **kw)
+    app.test_token = asyncio.run(store.create_session("u-test", "test@example.com", 1))
+    return app
+
+
+class TestClient(_TestClient):
+    def __init__(self, app, **kw):
+        super().__init__(app, **kw)
+        if getattr(app, "test_token", None):
+            self.cookies.set("izm_session", app.test_token)
 
 
 class FakeMessages:
@@ -478,3 +496,13 @@ def test_leaflet_is_served_locally_with_csp():
     assert hashlib.sha256(css.content).hexdigest() == "a7837102824184820dfa198d1ebcd109ff6d0ff9a2672a074b9a1b4d147d04c6"
     assert js.headers["x-content-type-options"] == "nosniff"
     assert missing.status_code == 404
+
+
+def test_page_has_login_form_and_no_device_store():
+    client, _ = fake_client()
+    with TestClient(create_app(settings(), client)) as tc:
+        page = tc.get("/").text
+    assert 'id="auth"' in page and 'id="auth-form"' in page
+    assert 'autocomplete="current-password"' in page and 'type="email"' in page
+    assert 'store.set("favs"' not in page and 'store.set("chats"' not in page
+    assert '"/api/favs"' in page and '"/api/auth/login"' in page and '"/api/auth/logout"' in page

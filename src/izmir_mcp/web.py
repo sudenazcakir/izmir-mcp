@@ -3,6 +3,8 @@
     /           sohbet sayfası (static/index.html)
     /api/chat   soruyu Claude API'ye gönderir; Claude araçları MCP connector ile /mcp üzerinden çağırır
     /mcp        MCP sunucusu (Streamable HTTP), MCP_API_KEY ile korunur
+    /api/auth/* kayıt, giriş, çıkış (Supabase Auth); /api/me, /api/data, /api/favs, /api/chats/{id}: hesaba bağlı
+                favoriler ve sohbetler. /api/chat ve /api/live giriş ister.
     /health     Render sağlık kontrolü ve demo öncesi uyandırma
 
 Çalıştırma: izmir-mcp-web   (PORT ortam değişkenini okur, varsayılan 8000)
@@ -24,6 +26,7 @@ import time
 from collections import deque
 from importlib import resources
 from typing import Any
+from urllib.parse import urlsplit
 
 import anthropic
 from starlette.applications import Starlette
@@ -31,6 +34,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from . import accounts as acc
 from . import tools
 from .config import Settings, get_settings
 from .models import StopRef
@@ -557,11 +561,66 @@ async def ask_claude(
     return {"answer": answer, "tools": tools_used, "places": places, "trip": trip, "live": live, "weather": weather}
 
 
-def create_app(settings: Settings | None = None, client: anthropic.AsyncAnthropic | None = None) -> ASGIApp:
+SESSION_COOKIE = "izm_session"
+AUTH_REQUIRED = {"error": "Devam etmek için giriş yap.", "code": "auth_required", "auth": True}
+ACCOUNTS_OFF = {"error": "Hesap sistemi yapılandırılmadı.", "code": "accounts_off"}
+ACCOUNTS_DOWN = {"error": "Hesap sistemine şu an ulaşılamıyor, biraz sonra tekrar dene.", "code": "accounts_down"}
+BAD_LOGIN = {"error": "E-posta ya da şifre hatalı.", "code": "bad_login"}
+WIPE_KINDS = ("chats", "favs", "all")
+
+
+class BadRequest(Exception):
+    def __init__(self, status: int, error: str, code: str):
+        super().__init__(error)
+        self.response = JSONResponse({"error": error, "code": code}, status_code=status)
+
+
+def same_origin(request: Request) -> bool:
+    """Durum değiştiren isteklerde CSRF koruması: Origin başlığı varsa sitenin kendi adresi olmalı.
+
+    Tarayıcılar fetch POST/PUT/DELETE'te Origin gönderir. Başlık hiç yoksa (curl, eski istemci) çerez zaten
+    SameSite=Lax olduğu için başka siteden gelen isteğe eklenmez.
+    """
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    return bool(origin) and urlsplit(origin).netloc == request.headers.get("host", "")
+
+
+async def read_json(request: Request) -> Any:
+    """JSON gövdeyi boyut sınırıyla okur; sorun varsa BadRequest fırlatır."""
+    ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if ctype != "application/json":
+        raise BadRequest(415, "İstek JSON olmalı.", "bad_type")
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > acc.MAX_BODY_BYTES:
+        raise BadRequest(413, "İstek çok büyük.", "too_large")
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > acc.MAX_BODY_BYTES:
+            raise BadRequest(413, "İstek çok büyük.", "too_large")
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise BadRequest(400, "Geçersiz istek.", "bad_request") from None
+
+
+def create_app(
+    settings: Settings | None = None,
+    client: anthropic.AsyncAnthropic | None = None,
+    *,
+    auth: acc.SupabaseAuth | None = None,
+    accounts: acc.AccountStore | None = None,
+) -> ASGIApp:
     settings = settings or get_settings()
     if client is None and settings.anthropic_api_key:
         client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, max_retries=2, timeout=60)
-    limiter = RateLimiter(settings.chat_rate_limit, settings.chat_global_rate_limit)
+    limiter = RateLimiter(settings.chat_rate_limit, settings.chat_global_rate_limit)  # kullanıcı başına
+    auth_limiter = RateLimiter(settings.auth_rate_limit, settings.auth_rate_limit * 50)
+    if auth is None and accounts is None and settings.accounts_configured:
+        auth = acc.SupabaseAuth(settings.supabase_url or "", settings.supabase_anon_key or "")
+        accounts = acc.PgAccountStore(settings.database_url or "")
     live_limiter = RateLimiter(LIVE_RATE_LIMIT, LIVE_RATE_LIMIT * 50)
     upstream = Budget(LIVE_UPSTREAM_BUDGET)  # tüm kullanıcılar ortak
     # Jeton anahtarı süreç başına rastgele: yeniden başlatmada eski jetonlar düşer (harita "tekrar sor" der).
@@ -569,6 +628,187 @@ def create_app(settings: Settings | None = None, client: anthropic.AsyncAnthropi
     public = bool(settings.public_base_url or settings.render_external_url)
     if public and not settings.mcp_api_key:
         log.error("MCP_API_KEY ayarlı değil: herkese açık ortamda /mcp kapalı (503). Render'da MCP_API_KEY gir.")
+    if public and (auth is None or accounts is None):
+        log.error("Hesap sistemi kapalı: SUPABASE_URL, SUPABASE_ANON_KEY ve DATABASE_URL gerekli. Giriş ve sohbet 503.")
+    max_age = int(settings.session_days * 86400)
+
+    def set_session(resp: Response, token: str) -> None:
+        resp.set_cookie(SESSION_COOKIE, token, max_age=max_age, path="/", httponly=True, samesite="lax", secure=public)
+
+    def clear_session(resp: Response) -> None:
+        resp.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="lax", secure=public)
+
+    async def session_of(request: Request) -> acc.Session | Response:
+        """Oturumu döndürür; yoksa gönderilecek hata cevabını (401/503) döndürür."""
+        if auth is None or accounts is None:
+            return JSONResponse(ACCOUNTS_OFF, status_code=503)
+        token = request.cookies.get(SESSION_COOKIE, "")
+        if not token or len(token) > 200:
+            return JSONResponse(AUTH_REQUIRED, status_code=401)
+        try:
+            session = await accounts.get_session(token)
+        except Exception as e:
+            log.warning("session lookup failed: %s", type(e).__name__)
+            return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+        return session or JSONResponse(AUTH_REQUIRED, status_code=401)
+
+    def forbidden() -> Response:
+        return JSONResponse({"error": "İzin verilmeyen kaynak.", "code": "bad_origin"}, status_code=403)
+
+    async def credentials(request: Request) -> tuple[str, str] | Response:
+        if auth is None or accounts is None:
+            return JSONResponse(ACCOUNTS_OFF, status_code=503)
+        if not same_origin(request):
+            return forbidden()
+        if not auth_limiter.allow(client_ip(request)):
+            return JSONResponse({"error": "Çok fazla deneme yapıldı, birkaç dakika sonra tekrar dene.",
+                                 "code": "too_many"}, status_code=429)
+        try:
+            body = await read_json(request)
+        except BadRequest as e:
+            return e.response
+        body = body if isinstance(body, dict) else {}
+        email, password = acc.clean_email(body.get("email")), body.get("password")
+        if email is None:
+            return JSONResponse({"error": "Geçerli bir e-posta adresi yaz.", "code": "bad_email"}, status_code=400)
+        if not acc.valid_password(password):
+            return JSONResponse({"error": f"Şifre {acc.PASSWORD_MIN}-{acc.PASSWORD_MAX} karakter olmalı.",
+                                 "code": "bad_password"}, status_code=400)
+        return email, password
+
+    async def start_session(user_id: str, email: str) -> Response:
+        assert accounts is not None
+        token = await accounts.create_session(user_id, email, settings.session_days)
+        resp = JSONResponse({"email": email})
+        set_session(resp, token)
+        return resp
+
+    async def register(request: Request) -> Response:
+        got = await credentials(request)
+        if isinstance(got, Response):
+            return got
+        assert auth is not None
+        try:
+            result = await auth.sign_up(*got)
+            if isinstance(result, tuple):
+                return await start_session(*result)
+        except acc.AuthUnavailable:
+            return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+        except Exception as e:
+            log.warning("register failed: %s", type(e).__name__)
+            return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+        if result == "confirm":
+            return JSONResponse({"confirm": True, "code": "confirm"}, status_code=202)
+        if result == "exists":
+            return JSONResponse({"error": "Kayıt yapılamadı. Bu e-postayla hesabın varsa giriş yap.",
+                                 "code": "exists"}, status_code=409)
+        return JSONResponse({"error": "Kayıt yapılamadı. Başka bir şifre ya da e-posta dene.",
+                             "code": "rejected"}, status_code=400)
+
+    async def login(request: Request) -> Response:
+        got = await credentials(request)
+        if isinstance(got, Response):
+            return got
+        assert auth is not None
+        try:
+            user = await auth.sign_in(*got)
+            if user is None:
+                return JSONResponse(BAD_LOGIN, status_code=401)
+            return await start_session(*user)
+        except acc.AuthUnavailable:
+            return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+        except Exception as e:
+            log.warning("login failed: %s", type(e).__name__)
+            return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+
+    async def logout(request: Request) -> Response:
+        if not same_origin(request):
+            return forbidden()
+        token = request.cookies.get(SESSION_COOKIE, "")
+        if accounts is not None and token and len(token) <= 200:
+            try:
+                await accounts.delete_session(token)
+            except Exception as e:
+                log.warning("logout failed: %s", type(e).__name__)
+                return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+        resp = Response(status_code=204)
+        clear_session(resp)
+        return resp
+
+    async def me(request: Request) -> Response:
+        session = await session_of(request)
+        if isinstance(session, Response):
+            return session
+        return JSONResponse({"email": session.email})
+
+    async def user_data(request: Request) -> Response:
+        """GET: favoriler ve sohbetler. DELETE ?what=chats|favs|all: hepsini sil."""
+        if request.method != "GET" and not same_origin(request):
+            return forbidden()
+        session = await session_of(request)
+        if isinstance(session, Response):
+            return session
+        assert accounts is not None
+        try:
+            if request.method == "GET":
+                return JSONResponse(await accounts.get_data(session.user_id))
+            what = request.query_params.get("what")
+            if what not in WIPE_KINDS:
+                return JSONResponse({"error": "Geçersiz istek.", "code": "bad_request"}, status_code=400)
+            await accounts.wipe(session.user_id, what)  # type: ignore[arg-type]
+            return Response(status_code=204)
+        except Exception as e:
+            log.warning("user data failed: %s", type(e).__name__)
+            return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+
+    async def put_favs(request: Request) -> Response:
+        if not same_origin(request):
+            return forbidden()
+        session = await session_of(request)
+        if isinstance(session, Response):
+            return session
+        assert accounts is not None
+        try:
+            body = await read_json(request)
+        except BadRequest as e:
+            return e.response
+        favs = acc.clean_favs(body.get("favs") if isinstance(body, dict) else None)
+        if favs is None:
+            return JSONResponse({"error": "Geçersiz favori listesi.", "code": "bad_request"}, status_code=400)
+        try:
+            await accounts.put_favs(session.user_id, favs)
+        except Exception as e:
+            log.warning("put favs failed: %s", type(e).__name__)
+            return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+        return Response(status_code=204)
+
+    async def chat_item(request: Request) -> Response:
+        """PUT: sohbeti ekle/güncelle. DELETE: sohbeti sil. Hep oturumdaki kullanıcının sohbetleri."""
+        if not same_origin(request):
+            return forbidden()
+        session = await session_of(request)
+        if isinstance(session, Response):
+            return session
+        assert accounts is not None
+        chat_id = request.path_params["chat_id"]
+        if not acc.CHAT_ID_RE.match(chat_id):
+            return JSONResponse({"error": "Geçersiz sohbet.", "code": "bad_request"}, status_code=400)
+        try:
+            if request.method == "DELETE":
+                await accounts.delete_chat(session.user_id, chat_id)
+                return Response(status_code=204)
+            try:
+                body = await read_json(request)
+            except BadRequest as e:
+                return e.response
+            item = acc.clean_chat(chat_id, body)
+            if item is None:
+                return JSONResponse({"error": "Geçersiz sohbet.", "code": "bad_request"}, status_code=400)
+            await accounts.put_chat(session.user_id, item)
+            return Response(status_code=204)
+        except Exception as e:
+            log.warning("chat item failed: %s", type(e).__name__)
+            return JSONResponse(ACCOUNTS_DOWN, status_code=503)
     static = resources.files("izmir_mcp").joinpath("static")
     page = static.joinpath("index.html").read_text("utf-8")
     vendor = {  # yalnız bu dosyalar servis edilir (yol gezinmesi yok)
@@ -594,7 +834,12 @@ def create_app(settings: Settings | None = None, client: anthropic.AsyncAnthropi
             return JSONResponse(
                 {"error": "Sohbet henüz yapılandırılmadı (ANTHROPIC_API_KEY ve PUBLIC_BASE_URL gerekli)."}, status_code=503
             )
-        if not limiter.allow(client_ip(request)):
+        if not same_origin(request):
+            return forbidden()
+        session = await session_of(request)
+        if isinstance(session, Response):
+            return session
+        if not limiter.allow(session.user_id):
             return JSONResponse({"error": "Çok fazla soru sordun, birkaç dakika sonra tekrar dene."}, status_code=429)
         try:
             body = await request.json()
@@ -625,6 +870,11 @@ def create_app(settings: Settings | None = None, client: anthropic.AsyncAnthropi
     async def live(request: Request) -> Response:
         """Canlı harita yenilemesi: Claude'a gitmez. Yalnız sohbetin imzaladığı duraklar, durak başına 10 sn
         önbellekle ve tüm kullanıcılar için ortak bir ESHOT istek bütçesiyle okunur."""
+        if not same_origin(request):
+            return forbidden()
+        session = await session_of(request)
+        if isinstance(session, Response):
+            return session
         if not live_limiter.allow(client_ip(request)):
             return JSONResponse({"error": "Çok sık yenilendi, biraz bekle."}, status_code=429)
         try:
@@ -655,6 +905,13 @@ def create_app(settings: Settings | None = None, client: anthropic.AsyncAnthropi
     app.add_route("/health", health, methods=["GET", "HEAD"])
     app.add_route("/api/chat", chat, methods=["POST"])
     app.add_route("/api/live", live, methods=["POST"])
+    app.add_route("/api/auth/register", register, methods=["POST"])
+    app.add_route("/api/auth/login", login, methods=["POST"])
+    app.add_route("/api/auth/logout", logout, methods=["POST"])
+    app.add_route("/api/me", me, methods=["GET"])
+    app.add_route("/api/data", user_data, methods=["GET", "DELETE"])
+    app.add_route("/api/favs", put_favs, methods=["PUT"])
+    app.add_route("/api/chats/{chat_id}", chat_item, methods=["PUT", "DELETE"])
     app.add_route("/static/vendor/leaflet/{name}", leaflet_file, methods=["GET"])
     return McpKeyMiddleware(app, settings.mcp_api_key, public=public)
 

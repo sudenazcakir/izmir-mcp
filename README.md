@@ -149,14 +149,15 @@ herkese açık bir adreste (Render) çalışır. Yerelde `uv run izmir-mcp-web` 
 `PUBLIC_BASE_URL` olmadan `/api/chat` "yapılandırılmadı" der.
 
 Güvenlik ve maliyet: `ANTHROPIC_API_KEY` yalnız sunucuda (Render ortam değişkeni) durur, tarayıcıya gitmez.
-IP başına 10 dakikada `CHAT_RATE_LIMIT` soru (varsayılan 20), tüm kullanıcılar toplamında `CHAT_GLOBAL_RATE_LIMIT` (varsayılan 200), soru başına en fazla 1000 karakter, Claude'a giden geçmiş toplamda en fazla 8000 karakter. Herkese açık ortamda `MCP_API_KEY` girilmemişse `/mcp` kapalı kalır (503). Anthropic
+Sohbet için giriş gerekir; kullanıcı başına 10 dakikada `CHAT_RATE_LIMIT` soru (varsayılan 20), tüm kullanıcılar toplamında `CHAT_GLOBAL_RATE_LIMIT` (varsayılan 200), soru başına en fazla 1000 karakter, Claude'a giden geçmiş toplamda en fazla 8000 karakter. Herkese açık ortamda `MCP_API_KEY` girilmemişse `/mcp` kapalı kalır (503). Anthropic
 Console'da aylık harcama sınırı $5. Haiku 5.5 ile bir soru yaklaşık $0.001–0.002.
 
 ### Render'a kurulum
 
 1. Render'da **New > Blueprint**, bu repoyu seç. `render.yaml` servisi (Frankfurt, ücretsiz) kendisi tanımlar.
 2. Sorulan gizli değerleri gir: `ANTHROPIC_API_KEY`, `DATABASE_URL` (Supabase Session pooler),
-   `MCP_API_KEY` (uzun rastgele bir metin, ör. `openssl rand -hex 32`). `PUBLIC_BASE_URL` gerekmez,
+   `MCP_API_KEY` (uzun rastgele bir metin, ör. `openssl rand -hex 32`), `SUPABASE_URL`, `SUPABASE_ANON_KEY`
+   (bkz. Kullanıcı hesapları). `PUBLIC_BASE_URL` gerekmez,
    Render adresi `RENDER_EXTERNAL_URL` olarak kendisi verir.
 3. Kurulum bitince `https://<servis>.onrender.com/health` → `"chat": true` görmelisin, sonra ana sayfadan soru sor.
 
@@ -164,6 +165,25 @@ Claude Desktop'tan canlı sunucuya bağlanmak (yedek demo):
 `npx mcp-remote https://<servis>.onrender.com/mcp --header "Authorization: Bearer <MCP_API_KEY>"`
 
 Yalnız MCP sunucusu (sayfasız) gerekirse: `uv run izmir-mcp --http` (`/mcp`, `PORT`).
+
+### Kullanıcı hesapları
+
+Sitede giriş zorunlu: favoriler ve sohbetler kullanıcıya bağlı olarak Supabase'te tutulur, her cihazda aynı görünür.
+Kayıt ve şifre doğrulaması Supabase Auth'ta; sunucu Supabase'in jetonlarını saklamaz, kendi oturum çerezini
+(`izm_session`, HttpOnly, 14 gün) verir ve veritabanında yalnız jetonun sha256'sını tutar.
+
+1. Supabase > **Authentication > Sign In / Providers > Email**: **Confirm email kapalı** (ücretsiz e-posta servisi
+   saatte birkaç e-posta gönderebiliyor; açık olursa sayfa "e-postana gelen bağlantıya tıkla" der).
+2. Supabase **SQL Editor**'de `supabase/migrations/0002_accounts.sql` dosyasını çalıştır (tekrar çalıştırılabilir).
+   Tablolar: `app_sessions`, `user_favorites`, `user_chats`; RLS açık, politika yok.
+3. Supabase > **Project Settings > API**: Project URL'i `SUPABASE_URL`, publishable (anon) anahtarı
+   `SUPABASE_ANON_KEY` olarak Render'a ve yerelde `.env`'e gir. Değerleri sohbete ya da commit'e yapıştırma.
+4. `SUPABASE_URL`, `SUPABASE_ANON_KEY` ya da `DATABASE_URL`'den biri eksikse giriş ve sohbet 503 döner
+   ("Hesap sistemi yapılandırılmadı").
+
+Supabase giriş/kayıt isteklerini IP başına sınırlar ve tüm istekler Render'ın tek adresinden gider (varsayılan
+5 dakikada ~30). Sınır aşılırsa sayfa "biraz sonra tekrar dene" der; gerekirse Supabase > Authentication >
+Rate Limits'ten artırılır. Üretimde e-posta doğrulaması açılır ve özel SMTP kullanılır.
 
 ## Demo: kaynak kapalı senaryosu
 
@@ -187,7 +207,8 @@ Bitince satırı boşalt (`DEMO_DOWN_SOURCES=`) ve yeniden başlat. Kaynak adlar
 ```
 src/izmir_mcp/
   server.py            MCP sunucusu, araç tanımları
-  web.py               web uygulaması: sohbet sayfası + /api/chat + /mcp + /health
+  web.py               web uygulaması: sohbet sayfası + /api/chat + hesap uçları + /mcp + /health
+  accounts.py          kullanıcı hesapları: Supabase Auth, oturumlar, favori/sohbet deposu
   static/index.html    sohbet sayfası
   tools.py             araçların iş mantığı
   planner.py           plan_transit_trip: aktarmasız Metro/İZBAN/vapur/otobüs seçenekleri
