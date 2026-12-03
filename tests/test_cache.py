@@ -138,3 +138,20 @@ def test_upstash_url_is_upgraded_to_tls():
     assert normalize_redis_url("redis://default:pw@x-1.upstash.io:6379") == "rediss://default:pw@x-1.upstash.io:6379"
     assert normalize_redis_url(" rediss://default:pw@x-1.upstash.io:6379 ") == "rediss://default:pw@x-1.upstash.io:6379"
     assert normalize_redis_url("redis://localhost:6379") == "redis://localhost:6379"  # yerel Redis'e dokunma
+
+
+def test_normalize_redis_url_extracts_from_cli_command():
+    cmd = "redis-cli --tls -u redis://default:pw@x-1.upstash.io:6379"
+    assert normalize_redis_url(cmd) == "rediss://default:pw@x-1.upstash.io:6379"
+
+
+async def test_invalid_redis_url_falls_back_to_memory(fake, monkeypatch):
+    """Yanlış kopyalanmış REDIS_URL (ör. token) araçları çökertmemeli; yalnız bellek önbelleği kullanılır."""
+    from izmir_mcp.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "redis_url", "AbCdEfToken123")
+    fake.routes[NOBETCI] = (200, load("nobetci.json"))
+    first = await tools.find_pharmacies("Buca")
+    second = await tools.find_pharmacies("Buca")
+    assert first.pharmacies and second.meta.cached
+    assert _http_calls(fake) == 1

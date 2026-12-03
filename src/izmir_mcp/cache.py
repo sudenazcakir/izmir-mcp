@@ -12,6 +12,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -56,8 +57,15 @@ class TTLCache:
 
 
 def normalize_redis_url(url: str) -> str:
-    """Upstash yalnız TLS kabul eder; panelde gösterilen redis:// adresini rediss://'e çevir."""
+    """Upstash yalnız TLS kabul eder; panelde gösterilen redis:// adresini rediss://'e çevir.
+
+    Panelden yanlışlıkla "redis-cli --tls -u redis://..." komutu kopyalandıysa içindeki adres alınır.
+    """
     url = url.strip()
+    found = re.search(r"rediss?://\S+", url)
+    if found and found.group(0) != url:
+        log.warning("REDIS_URL fazladan metin içeriyor; yalnız içindeki redis adresi kullanılıyor.")
+        url = found.group(0)
     if url.startswith("redis://") and ".upstash.io" in url:
         log.warning("REDIS_URL redis:// ile başlıyor; Upstash TLS istediği için rediss:// kullanılıyor.")
         return "rediss://" + url[len("redis://"):]
@@ -91,13 +99,22 @@ class LayeredCache:
         if not url:
             return None
         loop = asyncio.get_running_loop()
+        if self._redis_url == url and self._redis is None and self._redis_loop is loop:
+            return None  # bu adres geçersiz bulundu
         if self._redis is None or self._redis_loop is not loop or self._redis_url != url:
             import redis.asyncio as aioredis  # yalnız REDIS_URL ayarlıysa gerekiyor
 
-            self._redis = aioredis.from_url(
-                normalize_redis_url(url), decode_responses=True, socket_timeout=REDIS_TIMEOUT_SECONDS,
-                socket_connect_timeout=REDIS_TIMEOUT_SECONDS, health_check_interval=30,
-            )
+            try:
+                self._redis = aioredis.from_url(
+                    normalize_redis_url(url), decode_responses=True, socket_timeout=REDIS_TIMEOUT_SECONDS,
+                    socket_connect_timeout=REDIS_TIMEOUT_SECONDS, health_check_interval=30,
+                )
+            except ValueError:
+                # Bozuk adres (ör. yanlış kopyalanmış token): araçlar çökmesin, yalnız bellek kullanılsın.
+                if self._redis_url != url:
+                    log.error("REDIS_URL geçersiz (rediss:// ile başlamalı); Redis kapalı, yalnız bellek kullanılıyor.")
+                self._redis, self._redis_loop, self._redis_url = None, loop, url
+                return None
             self._redis_loop, self._redis_url = loop, url
         return self._redis
 
