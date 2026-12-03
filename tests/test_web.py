@@ -496,3 +496,13 @@ def test_leaflet_is_served_locally_with_csp():
     assert hashlib.sha256(css.content).hexdigest() == "a7837102824184820dfa198d1ebcd109ff6d0ff9a2672a074b9a1b4d147d04c6"
     assert js.headers["x-content-type-options"] == "nosniff"
     assert missing.status_code == 404
+
+
+def test_page_has_login_form_and_no_device_store():
+    client, _ = fake_client()
+    with TestClient(create_app(settings(), client)) as tc:
+        page = tc.get("/").text
+    assert 'id="auth"' in page and 'id="auth-form"' in page
+    assert 'autocomplete="current-password"' in page and 'type="email"' in page
+    assert 'store.set("favs"' not in page and 'store.set("chats"' not in page
+    assert '"/api/favs"' in page and '"/api/auth/login"' in page and '"/api/auth/logout"' in page
