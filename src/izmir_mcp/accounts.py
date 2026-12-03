@@ -46,7 +46,8 @@ def clean_email(raw: Any) -> str | None:
 
 
 def valid_password(raw: Any) -> bool:
-    return isinstance(raw, str) and PASSWORD_MIN <= len(raw) <= PASSWORD_MAX
+    # Üst sınır bayt: Supabase (bcrypt) 72 baytı kabul eder; ş, ğ, ı gibi harfler 2 bayt sayılır.
+    return isinstance(raw, str) and len(raw) >= PASSWORD_MIN and len(raw.encode()) <= PASSWORD_MAX
 
 
 def _text(v: Any) -> str | None:

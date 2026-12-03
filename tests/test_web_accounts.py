@@ -236,3 +236,103 @@ def test_chat_rate_limit_per_user(env):
             return tc.post("/api/chat", json=ASK, headers={**ORIGIN, "Cookie": f"izm_session={token}"}).status_code
 
         assert [ask(a), ask(a), ask(b)] == [200, 429, 200]
+
+
+def test_chat_rate_limit_per_ip(env):
+    """Tek IP çok hesap açarak toplam bütçeyi tüketemez: IP başına kullanıcı sınırının CHAT_IP_FACTOR katı."""
+    from izmir_mcp.web import CHAT_IP_FACTOR
+
+    with env.make(chat_rate_limit=1) as tc:
+        tokens = []
+        for i in range(CHAT_IP_FACTOR + 1):
+            tc.cookies.clear()
+            register(tc, email=f"u{i}@example.com")
+            tokens.append(tc.cookies.get("izm_session"))
+        tc.cookies.clear()
+
+        def ask(token, ip="203.0.113.7"):
+            headers = {**ORIGIN, "Cookie": f"izm_session={token}", "X-Forwarded-For": ip}
+            return tc.post("/api/chat", json=ASK, headers=headers).status_code
+
+        codes = [ask(t) for t in tokens]
+        assert codes == [200] * CHAT_IP_FACTOR + [429]
+        assert ask(tokens[-1], ip="198.51.100.9") == 200  # başka IP'den aynı kullanıcı sorabilir
+
+
+def test_deeply_nested_json_is_400(env):
+    with env.make() as tc:
+        body = "[" * 100_000 + "]" * 100_000
+        r = tc.post("/api/auth/login", content=body, headers={**ORIGIN, "Content-Type": "application/json"})
+        assert r.status_code == 400
+
+
+def test_rejected_user_does_not_use_ip_budget(env):
+    """Kendi sınırına takılan kullanıcının tekrar denemeleri aynı IP'deki başkalarının hakkını yemez."""
+    from izmir_mcp.web import CHAT_IP_FACTOR
+
+    with env.make(chat_rate_limit=1) as tc:
+        register(tc, email="a@example.com")
+        a = tc.cookies.get("izm_session")
+        tc.cookies.clear()
+        register(tc, email="b@example.com")
+        b = tc.cookies.get("izm_session")
+        tc.cookies.clear()
+
+        def ask(token):
+            headers = {**ORIGIN, "Cookie": f"izm_session={token}", "X-Forwarded-For": "203.0.113.7"}
+            return tc.post("/api/chat", json=ASK, headers=headers).status_code
+
+        assert ask(a) == 200
+        assert [ask(a) for _ in range(CHAT_IP_FACTOR * 2)] == [429] * (CHAT_IP_FACTOR * 2)
+        assert ask(b) == 200
+
+
+def test_account_header_mismatch_is_409(env):
+    """Başka sekmede hesap değiştiyse eski sekmenin yazması yeni hesaba gitmez."""
+    with env.make() as tc:
+        register(tc, email="b@example.com")
+        r = tc.put("/api/favs", json={"favs": {}}, headers={**ORIGIN, "X-Account": "a%40example.com"})
+        assert r.status_code == 409
+        assert r.json()["code"] == "account_changed"
+        assert tc.get("/api/data", headers={"X-Account": "a%40example.com"}).status_code == 409
+        ok = tc.put("/api/favs", json={"favs": {}}, headers={**ORIGIN, "X-Account": "B%40example.com"})
+        assert ok.status_code == 204
+
+
+def test_logout_clears_cookie_even_if_db_fails(env, monkeypatch):
+    """Veritabanı hatasında bile çerez silinir: ortak bilgisayarda sonraki kişi hesaba giremez."""
+    with env.make() as tc:
+        register(tc)
+        assert tc.cookies.get("izm_session")
+
+        async def boom(token):
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(env.store, "delete_session", boom)
+        r = tc.post("/api/auth/logout", headers=ORIGIN)
+        assert r.status_code == 503
+        assert "izm_session=" in r.headers.get("set-cookie", "")
+        assert not tc.cookies.get("izm_session")
+
+
+def test_successful_logins_do_not_use_auth_limit(env):
+    """Aynı IP'den (ör. okul Wi-Fi'ı) birçok kişi kayıt olup giriş yapabilir; yalnız başarısız denemeler sayılır."""
+    with env.make(auth_rate_limit=3) as tc:  # başarısız: 3, hepsi: 9 / 10 dk
+        for i in range(3):
+            tc.cookies.clear()
+            assert register(tc, email=f"s{i}@example.com").status_code == 200
+            tc.cookies.clear()
+            assert login(tc, email=f"s{i}@example.com").status_code == 200
+        codes = [login(tc, password="yanlis-sifre").status_code for _ in range(4)]
+    assert codes == [401, 401, 401, 429]
+
+
+def test_successful_auth_loop_is_still_limited(env):
+    """Başarılı girişler de sınırsız değil: döngü Supabase kotasını (sunucu IP'si) tüketmesin."""
+    from izmir_mcp.web import CHAT_IP_FACTOR
+
+    with env.make(auth_rate_limit=2) as tc:
+        register(tc)
+        codes = [login(tc).status_code for _ in range(2 * CHAT_IP_FACTOR + 1)]
+    assert codes[: 2 * CHAT_IP_FACTOR - 1] == [200] * (2 * CHAT_IP_FACTOR - 1)
+    assert codes[-1] == 429

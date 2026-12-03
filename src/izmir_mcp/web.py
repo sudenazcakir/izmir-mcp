@@ -27,7 +27,7 @@ import time
 from collections import deque
 from importlib import resources
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import anthropic
 from starlette.applications import Starlette
@@ -204,6 +204,28 @@ class RateLimiter:
         while len(self.hits) >= self.max_keys:  # hâlâ çoksa en eski eklenenleri at
             del self.hits[next(iter(self.hits))]
 
+    def would_allow(self, key: str) -> bool:
+        """allow() ile aynı karar, ama sayacı artırmaz (birden çok sınırı birlikte kontrol etmek için)."""
+        now = time.monotonic()
+        self._trim(self.all_hits, now)
+        if len(self.all_hits) >= self.global_limit:
+            return False
+        q = self.hits.get(key)
+        if q is None:
+            return True
+        self._trim(q, now)
+        return len(q) < self.limit
+
+    def refund(self, key: str) -> None:
+        """Son sayılan isteği geri al (ör. başarılı giriş sınıra sayılmasın)."""
+        q = self.hits.get(key)
+        if q:
+            t = q.pop()
+            try:
+                self.all_hits.remove(t)
+            except ValueError:
+                pass
+
     def allow(self, key: str) -> bool:
         now = time.monotonic()
         self._trim(self.all_hits, now)
@@ -238,6 +260,9 @@ class Budget:
             return False
         self.used.extend([now] * n)
         return True
+
+
+CHAT_IP_FACTOR = 3  # bir IP'den 10 dakikada en fazla 3 kullanıcılık soru
 
 
 def client_ip(request: Request) -> str:
@@ -574,6 +599,7 @@ async def ask_claude(
 SESSION_COOKIE = "izm_session"
 AUTH_REQUIRED = {"error": "Devam etmek için giriş yap.", "code": "auth_required", "auth": True}
 ACCOUNTS_OFF = {"error": "Hesap sistemi yapılandırılmadı.", "code": "accounts_off"}
+ACCOUNT_CHANGED = {"error": "Başka bir sekmede hesap değişti, sayfa yenileniyor.", "code": "account_changed"}
 ACCOUNTS_DOWN = {"error": "Hesap sistemine şu an ulaşılamıyor, biraz sonra tekrar dene.", "code": "accounts_down"}
 BAD_LOGIN = {"error": "E-posta ya da şifre hatalı.", "code": "bad_login"}
 WIPE_KINDS = ("chats", "favs", "all")
@@ -612,7 +638,7 @@ async def read_json(request: Request) -> Any:
             raise BadRequest(413, "İstek çok büyük.", "too_large")
     try:
         return json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: aşırı iç içe JSON
         raise BadRequest(400, "Geçersiz istek.", "bad_request") from None
 
 
@@ -627,7 +653,12 @@ def create_app(
     if client is None and settings.anthropic_api_key:
         client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, max_retries=2, timeout=60)
     limiter = RateLimiter(settings.chat_rate_limit, settings.chat_global_rate_limit)  # kullanıcı başına
-    auth_limiter = RateLimiter(settings.auth_rate_limit, settings.auth_rate_limit * 50)
+    # IP başına da sınır: kayıt anında olduğundan tek IP çok hesap açıp toplam bütçeyi tüketemesin.
+    # Kullanıcı sınırının birkaç katı: aynı ağı paylaşan (ör. okul Wi-Fi'ı) birkaç kişi birbirini engellemesin.
+    ip_limiter = RateLimiter(settings.chat_rate_limit * CHAT_IP_FACTOR, settings.chat_global_rate_limit * 50)
+    auth_limiter = RateLimiter(settings.auth_rate_limit, settings.auth_rate_limit * 50)  # başarısız denemeler
+    # Başarılılar dahil tüm denemeler: döngüyle giriş/kayıt Supabase'in (sunucu IP'si başına) kotasını tüketmesin.
+    auth_all_limiter = RateLimiter(settings.auth_rate_limit * CHAT_IP_FACTOR, settings.auth_rate_limit * 50)
     if auth is None and accounts is None and settings.accounts_configured:
         auth = acc.SupabaseAuth(settings.supabase_url or "", settings.supabase_anon_key or "")
         accounts = acc.PgAccountStore(settings.database_url or "")
@@ -660,7 +691,14 @@ def create_app(
         except Exception as e:
             log.warning("session lookup failed: %s", type(e).__name__)
             return JSONResponse(ACCOUNTS_DOWN, status_code=503)
-        return session or JSONResponse(AUTH_REQUIRED, status_code=401)
+        if session is None:
+            return JSONResponse(AUTH_REQUIRED, status_code=401)
+        # Sayfa hangi hesap için açıldığını bildirir. Başka sekmede hesap değiştiyse (çerez ortak) eski sekmenin
+        # okuma/yazmaları yeni hesaba gitmesin: 409, sayfa kendini yeniler.
+        claimed = request.headers.get("x-account")
+        if claimed is not None and unquote(claimed).strip().lower() != session.email.lower():
+            return JSONResponse(ACCOUNT_CHANGED, status_code=409)
+        return session
 
     def forbidden() -> Response:
         return JSONResponse({"error": "İzin verilmeyen kaynak.", "code": "bad_origin"}, status_code=403)
@@ -670,7 +708,10 @@ def create_app(
             return JSONResponse(ACCOUNTS_OFF, status_code=503)
         if not same_origin(request):
             return forbidden()
-        if not auth_limiter.allow(client_ip(request)):
+        ip = client_ip(request)
+        if not (auth_limiter.would_allow(ip) and auth_all_limiter.would_allow(ip)) or not (
+            auth_limiter.allow(ip) and auth_all_limiter.allow(ip)
+        ):
             return JSONResponse({"error": "Çok fazla deneme yapıldı, birkaç dakika sonra tekrar dene.",
                                  "code": "too_many"}, status_code=429)
         try:
@@ -686,9 +727,11 @@ def create_app(
                                  "code": "bad_password"}, status_code=400)
         return email, password
 
-    async def start_session(user_id: str, email: str) -> Response:
+    async def start_session(request: Request, user_id: str, email: str) -> Response:
         assert accounts is not None
         token = await accounts.create_session(user_id, email, settings.session_days)
+        # Yalnız başarısız denemeler sınıra sayılır: aynı Wi-Fi'daki bir sınıf (tek IP) giriş yapabilsin.
+        auth_limiter.refund(client_ip(request))
         resp = JSONResponse({"email": email})
         set_session(resp, token)
         return resp
@@ -701,7 +744,7 @@ def create_app(
         try:
             result = await auth.sign_up(*got)
             if isinstance(result, tuple):
-                return await start_session(*result)
+                return await start_session(request, *result)
         except acc.AuthUnavailable:
             return JSONResponse(ACCOUNTS_DOWN, status_code=503)
         except Exception as e:
@@ -724,7 +767,7 @@ def create_app(
             user = await auth.sign_in(*got)
             if user is None:
                 return JSONResponse(BAD_LOGIN, status_code=401)
-            return await start_session(*user)
+            return await start_session(request, *user)
         except acc.AuthUnavailable:
             return JSONResponse(ACCOUNTS_DOWN, status_code=503)
         except Exception as e:
@@ -739,8 +782,11 @@ def create_app(
             try:
                 await accounts.delete_session(token)
             except Exception as e:
+                # Veritabanı satırı kalsa da bu tarayıcıdaki çerez her durumda silinir (ortak bilgisayar).
                 log.warning("logout failed: %s", type(e).__name__)
-                return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+                failed = JSONResponse(ACCOUNTS_DOWN, status_code=503)
+                clear_session(failed)
+                return failed
         resp = Response(status_code=204)
         clear_session(resp)
         return resp
@@ -849,11 +895,15 @@ def create_app(
         session = await session_of(request)
         if isinstance(session, Response):
             return session
-        if not limiter.allow(session.user_id):
+        ip = client_ip(request)
+        # İkisi de izin veriyorsa ikisine birden sayılır: reddedilen istek diğer sınırın hakkını yemesin.
+        if not (ip_limiter.would_allow(ip) and limiter.would_allow(session.user_id)):
+            return JSONResponse({"error": "Çok fazla soru sordun, birkaç dakika sonra tekrar dene."}, status_code=429)
+        if not (ip_limiter.allow(ip) and limiter.allow(session.user_id)):
             return JSONResponse({"error": "Çok fazla soru sordun, birkaç dakika sonra tekrar dene."}, status_code=429)
         try:
             body = await request.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None
         history = clean_history(body.get("messages") if isinstance(body, dict) else None)
         if history is None:
@@ -889,7 +939,7 @@ def create_app(
             return JSONResponse({"error": "Çok sık yenilendi, biraz bekle."}, status_code=429)
         try:
             body = await request.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None
         stops = signer.verify(body.get("token") if isinstance(body, dict) else None)
         if not stops:

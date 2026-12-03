@@ -645,8 +645,9 @@
         stopMine(); box._status("live10", true); return;
       }
       try {
-        const res = await fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
+        const res = await fetch("/api/live", { method: "POST", headers: acctHeaders({ "Content-Type": "application/json" }, "/api/live"),
           body: JSON.stringify({ token: live.token }) });
+        if (accountChanged(res, "/api/live")) { stopMine(); return; }
         if (stopped) return;
         if (res.status === 401) { stopMine(); box._status("liveExpired", true); showAuth("a_auth_required"); return; }
         if (res.status === 403) {
@@ -742,11 +743,25 @@
   };
   // ---- Hesap: favoriler ve sohbetler sunucuda, kullanıcıya bağlı. Oturum HttpOnly çerezde (JS göremez).
   const cloud = { email: null, favs: null, chats: [] };
-  try { localStorage.removeItem("izm:favs"); localStorage.removeItem("izm:chats"); } catch {}  // eski cihaz kayıtları
+  let ready = false;  // giriş, ilk okuma ve eski kayıt aktarımı bitti
+  let shownEmail = null;  // bellekteki (ekrandaki) verinin ait olduğu hesap; giriş yarıda kalsa da değişmez
+  // Eski sürümün cihazda tuttuğu favoriler ve sohbetler (izm:favs, izm:chats) girişten sonra hesaba aktarılır,
+  // ancak sunucu kabul edince silinir (importLocal).
+  // Bu sayfanın hesabı: başka sekmede hesap değiştiyse (çerez ortak) sunucu 409 account_changed döner,
+  // sayfa yenilenir ve eski hesabın verisi yeni hesaba yazılmaz. Giriş/kayıt yollarına eklenmez.
+  function acctHeaders(h, path) {
+    if (cloud.email && !path.startsWith("/api/auth/")) h["X-Account"] = encodeURIComponent(cloud.email);
+    return h;
+  }
+  function accountChanged(res, path) {
+    if (res.status !== 409 || path.startsWith("/api/auth/")) return false;
+    location.reload(); return true;
+  }
   async function api(path, method, body) {
-    const res = await fetch(path, { method: method || "GET",
-      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    const headers = acctHeaders(body === undefined ? {} : { "Content-Type": "application/json" }, path);
+    const res = await fetch(path, { method: method || "GET", headers,
       body: body === undefined ? undefined : JSON.stringify(body) });
+    if (accountChanged(res, path)) throw new Error("account changed");
     if (res.status === 401 && !path.startsWith("/api/auth/")) showAuth("a_auth_required");
     return res;
   }
@@ -805,7 +820,7 @@
       toSignup: "Hesabın yok mu? Hesap oluştur", toLogin: "Hesabın var mı? Giriş yap", authBusy: "Bekle…",
       a_bad_login: "E-posta ya da şifre hatalı.", a_exists: "Kayıt yapılamadı. Bu e-postayla hesabın varsa giriş yap.",
       a_rejected: "Kayıt yapılamadı. Başka bir şifre ya da e-posta dene.", a_bad_email: "Geçerli bir e-posta adresi yaz.",
-      a_bad_password: "Şifre 8-72 karakter olmalı.", a_too_many: "Çok fazla deneme yapıldı, birkaç dakika sonra tekrar dene.",
+      a_bad_password: "Şifre en az 8 karakter olmalı ve çok uzun olmamalı (en fazla 72 bayt; Türkçe harfler 2 sayılır).", a_too_many: "Çok fazla deneme yapıldı, birkaç dakika sonra tekrar dene.",
       a_accounts_down: "Hesap sistemine şu an ulaşılamıyor, biraz sonra tekrar dene.",
       a_accounts_off: "Hesap sistemi henüz yapılandırılmadı.", a_confirm: "Hesabın oluşturuldu. E-postana gelen bağlantıya tıkla, sonra giriş yap.",
       a_auth_required: "Oturumun sona erdi, tekrar giriş yap. Son değişikliğin kaydedilmemiş olabilir.",
@@ -874,7 +889,7 @@
       toSignup: "No account? Create one", toLogin: "Have an account? Log in", authBusy: "Please wait…",
       a_bad_login: "Wrong email or password.", a_exists: "Couldn't sign up. If you already have an account with this email, log in.",
       a_rejected: "Couldn't sign up. Try a different password or email.", a_bad_email: "Enter a valid email address.",
-      a_bad_password: "The password must be 8-72 characters.", a_too_many: "Too many attempts, please try again in a few minutes.",
+      a_bad_password: "The password must be at least 8 characters and at most 72 bytes (accented letters count as 2).", a_too_many: "Too many attempts, please try again in a few minutes.",
       a_accounts_down: "The account service can't be reached right now, please try again shortly.",
       a_accounts_off: "Accounts aren't set up yet.", a_confirm: "Your account was created. Click the link in your email, then log in.",
       a_auth_required: "Your session ended, please log in again. Your last change may not have been saved.",
@@ -917,8 +932,8 @@
     }
     return out;
   }
-  function loadChats() {
-    const a = cloud.chats;
+  function loadChats() { return validChats(cloud.chats); }
+  function validChats(a) {
     return (Array.isArray(a) ? a : []).filter(c => c && str(c.id) && str(c.title) && num(c.at) && Array.isArray(c.msgs) &&
       c.msgs.every(m => m && (m.role === "user" || m.role === "assistant") && str(m.content)));
   }
@@ -974,7 +989,8 @@
     });
   }
   // Başka cihazda ya da sekmede yapılan değişiklikler: sekmeye geri dönülünce hesaptan yeniden okunur.
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && cloud.email) syncFromCloud(); });
+  // Giriş sürerken (ready false) çalışmaz: ilk okuma ve eski kayıt aktarımı yarışmasın.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && cloud.email && ready) syncFromCloud(); });
   window.addEventListener("storage", e => { if (e.key === null || e.key.startsWith("izm:")) drawDrawer(); });
   document.addEventListener("click", e => {
     const b = e.target.closest(".star"); if (!b) return;
@@ -1108,6 +1124,7 @@
       if (c && c.id !== chatId) openChat(c); if (wide.matches) q.focus(); }
     else if (t.dataset.delchat) {
       const chats = loadChats(); const [gone] = chats.splice(+t.dataset.delchat, 1); cloud.chats = chats;
+      if (gone) { pending.delete(gone.id); syncSeq++; }  // sürmekte olan okuma silineni geri getirmesin
       if (gone) api("/api/chats/" + gone.id, "DELETE").then(r => { if (!r.ok) syncFromCloud(); }).catch(() => {});
       drawDrawer(); focusPanel();
       if (gone && gone.id === chatId) newChat();  // açık sohbet silindiyse tekrar kaydedilmesin
@@ -1120,26 +1137,54 @@
     api("/api/data?what=" + what, "DELETE").then(r => { if (!r.ok) syncFromCloud(); })
       .catch(() => { saveOk = false; drawDrawer(); });
     if (what !== "chats") { cloud.favs = null; favs = loadFavs(); refreshStars(); }
-    if (what !== "favs") { cloud.chats = []; saveOk = true; newChat(); }
+    if (what !== "favs") { cloud.chats = []; pending.clear(); saveOk = true; newChat(); }
+    syncSeq++;
+    // Hesaba sığmadığı için cihazda kalan eski kayıtlar da silinir; yoksa sonraki girişte geri aktarılırlar.
+    try {  // yalnız bu hesaba ait (ya da sahipsiz) eski kayıtlar; başka hesabın bekleyen kayıtlarına dokunma
+      const owner = localStorage.getItem("izm:legacyOwner");
+      if (!owner || owner === cloud.email) {
+        if (what !== "favs") localStorage.removeItem("izm:chats");
+        if (what !== "chats") localStorage.removeItem("izm:favs");
+      }
+    } catch {}
     document.getElementById("manage").open = false;
     drawDrawer(); drawHomeFavs(); focusPanel();
   }
 
   // Sohbet kaydı: her cevaptan sonra hesaba yazılır. Canlı harita jetonu saklanmaz.
   let chatId = null, transcript = [], saveOk = true, gen = 0, savedAt = 0;
+  // Hesaba yazılması bitmemiş ya da başarısız olmuş sohbetler: id -> { entry, doneSeq }. doneSeq, PUT başarıyla
+  // bittiğinde syncSeq'in değeri (bitmediyse null). Bundan önce başlamış bir okuma bu sohbeti silinmiş saymasın.
+  const pending = new Map();
+  let syncSeq = 0;
   // Ekran hemen güncellenir; sunucuya yazma başarısızsa kısa uyarı gösterilir ve hesaptaki hali yeniden okunur.
   function pushFavs() {
+    syncSeq++;  // sürmekte olan okuma bu değişikliği geri almasın
     api("/api/favs", "PUT", { favs }).then(r => { saveOk = r.ok || r.status === 401; if (!r.ok) syncFromCloud(); drawDrawer(); })
       .catch(() => { saveOk = false; drawDrawer(); });
   }
   async function syncFromCloud() {
+    const my = ++syncSeq, who = cloud.email;
+    let d;
     try {
       const res = await api("/api/data"); if (!res.ok) return false;
-      const d = await res.json();
-      cloud.favs = d && typeof d.favs === "object" ? d.favs : null;
-      cloud.chats = d && Array.isArray(d.chats) ? d.chats : [];
+      d = await res.json();
     } catch { return false; }
+    if (who !== cloud.email) return false;  // bu arada çıkış ya da hesap değişikliği oldu
+    if (my !== syncSeq) return true;  // daha yeni bir okuma ya da silme oldu; eski cevap uygulanmaz
+    cloud.favs = d && typeof d.favs === "object" ? d.favs : null;
+    let chats = d && Array.isArray(d.chats) ? d.chats : [];
+    for (const [id, p] of pending) {
+      const i = chats.findIndex(c => c && c.id === id);
+      const settled = p.doneSeq !== null && p.doneSeq < my;  // yazma bu okuma başlamadan bitmişti: sunucu doğru
+      if (settled) { pending.delete(id); continue; }
+      if (i < 0) chats = [p.entry, ...chats];  // henüz sunucuda yok: yerel kopyayı koru
+      else if (!(chats[i].at >= p.entry.at)) chats = [p.entry, ...chats.filter((_, j) => j !== i)];
+      else if (!p.inflight) pending.delete(id);  // sunucudaki kopya daha yeni (başka sekme): eskisiyle üstüne yazma
+    }
+    cloud.chats = chats.slice(0, CHAT_MAX);
     favs = loadFavs();
+    for (const p of pending.values()) if (p.doneSeq === null && !p.inflight) putChat(p);  // kaydedilememişleri yeniden dene
     // Açık sohbet başka cihazda silindiyse bu sayfa onu yeniden kaydetmesin.
     if (chatId && !loadChats().some(c => c.id === chatId)) { chatId = null; transcript = []; cur.set(null); }
     drawDrawer(); drawHomeFavs(); refreshStars();
@@ -1157,11 +1202,23 @@
     const entry = { id: chatId, title, at: savedAt,
       msgs: transcript.slice(-CHAT_MSGS) };
     cloud.chats = [entry, ...chats.filter(c => c.id !== chatId)].slice(0, CHAT_MAX);
-    // Başarısız olursa bir sonraki cevapta sohbetin tamamı yeniden gönderilir.
-    api("/api/chats/" + chatId, "PUT", { title, at: savedAt, msgs: entry.msgs })
-      .then(r => { saveOk = r.ok || r.status === 401; drawDrawer(); })
-      .catch(() => { saveOk = false; drawDrawer(); });
+    const p = { entry, doneSeq: null, inflight: false, failed: false }; pending.set(chatId, p);
+    // Başarısız olursa sekmeye dönüldüğünde ya da bir sonraki cevapta yeniden gönderilir.
+    putChat(p);
     drawDrawer();
+  }
+  function putChat(p) {
+    const e = p.entry; p.inflight = true;
+    const done = (ok, status) => {
+      p.inflight = false; p.failed = !ok;
+      if (ok && pending.get(e.id) === p) p.doneSeq = syncSeq;
+      // 400/413: sunucu bu sohbeti hiç kabul etmeyecek; tekrar denenmez, uyarı bir kez görünür.
+      const rejected = status === 400 || status === 413;
+      if (rejected && pending.get(e.id) === p) pending.delete(e.id);
+      saveOk = !rejected && ![...pending.values()].some(x => x.failed); drawDrawer();
+    };
+    api("/api/chats/" + e.id, "PUT", { title: e.title, at: e.at, msgs: e.msgs })
+      .then(r => done(r.ok, r.status)).catch(() => done(false, 0));
   }
   function stopLive() {
     if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
@@ -1227,9 +1284,10 @@
     let netDown = false;
     try {
       const res = await fetch("/api/chat", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: acctHeaders({ "Content-Type": "application/json" }, "/api/chat"),
         body: JSON.stringify({ messages: history.slice(-12), lang, ...(userLoc ? { location: userLoc } : {}) }),
       }).catch(err => { netDown = true; throw err; });
+      if (accountChanged(res, "/api/chat")) return;
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) showAuth("a_auth_required");
       if (myGen !== gen) return;  // kullanıcı bu arada başka sohbete geçti: cevabı oraya yazma
@@ -1321,18 +1379,92 @@
     drawAuth(); authEmail.focus();
   }
   async function enterApp(email) {
-    const other = cloud.email !== null && cloud.email !== email;
+    ready = false;
+    if (shownEmail !== email) {  // önceki hesabın verisi (açık sohbet dahil) bellekte kalmasın, yeni hesaba yazılmasın
+      cloud.favs = null; cloud.chats = []; pending.clear(); favs = loadFavs(); saveOk = true;
+      if (shownEmail !== null) newChat();
+      shownEmail = email;
+    }
     cloud.email = email; document.getElementById("acct-email").textContent = email;
-    await syncFromCloud();
+    if (!await syncFromCloud()) {  // hesap verisi okunamadıysa uygulamayı açma; tekrar giriş denenebilir
+      cloud.email = null;
+      showAuth("a_net");
+      return false;
+    }
+    if (!await importLocal()) { cloud.email = null; return false; }  // oturum düştü: giriş ekranı açık kalır
+    ready = true;
     authEl.hidden = true; authPass.value = ""; authMsgKey = "";
     document.body.classList.remove("auth-wait"); lockApp(false);
-    if (other) newChat();
+    return true;
+  }
+  // Eski sürümden kalan cihaz kayıtlarını hesaba aktarır. Sunucu kabul edene kadar cihazdan silinmez.
+  async function importLocal() {
+    syncSeq++;  // aktarım belleği değiştirir: sürmekte olan bir okuma bunu geri almasın
+    let authLost = false;
+    let rawFavs = null, rawChats = null;
+    // Eski kayıtlar bu cihazda ilk aktarılan hesaba aittir; başka bir hesaba aktarılmaz.
+    let owner = null;
+    try { owner = localStorage.getItem("izm:legacyOwner"); } catch {}
+    if (owner && owner !== cloud.email) return !authLost;
+    try { rawFavs = JSON.parse(localStorage.getItem("izm:favs") || "null"); } catch {}
+    try { rawChats = JSON.parse(localStorage.getItem("izm:chats") || "null"); } catch {}
+    if (rawFavs === null && rawChats === null) { try { localStorage.removeItem("izm:legacyOwner"); } catch {} return true; }
+    if (!owner) try { localStorage.setItem("izm:legacyOwner", cloud.email); } catch {}
+    const drop = k => { try { localStorage.removeItem(k); } catch {} };
+    // Yalnız aktarılmamış kayıtlar cihazda kalır; aktarılanlar silinir (yoksa hesaptan silinince geri gelirler).
+    const keep = (k, v, empty) => { if (empty) drop(k); else try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+    if (rawFavs && typeof rawFavs === "object") {
+      const before = loadFavs(), merged = {}, prev = cloud.favs;
+      for (const kind of ["stops", "lines", "pharmacies", "weather"])
+        merged[kind] = [...before[kind], ...(Array.isArray(rawFavs[kind]) ? rawFavs[kind] : [])];
+      cloud.favs = merged; const after = loadFavs();  // tekrarlar ve sınır (FAV_MAX) loadFavs'ta ayıklanır
+      cloud.favs = prev;
+      // Cihazdaki geçerli kayıtlar: sığmayan varsa cihazda kalır, kaybolmaz.
+      const localValid = (() => { cloud.favs = rawFavs; const v = loadFavs(); cloud.favs = prev; return v; })();
+      let added = false, nLeft = 0;
+      const left = {};
+      for (const kind of Object.keys(after)) {
+        left[kind] = localValid[kind].filter(f => !after[kind].some(a => a.key === f.key));  // sığmayanlar
+        nLeft += left[kind].length;
+        if (localValid[kind].some(f => !before[kind].some(b => b.key === f.key) && after[kind].some(a => a.key === f.key))) added = true;
+      }
+      if (added) {
+        try {
+          const r = await api("/api/favs", "PUT", { favs: after });
+          if (r.status === 401) authLost = true;
+          if (r.ok) { cloud.favs = after; favs = loadFavs(); }
+          if (r.ok || r.status === 400 || r.status === 413) keep("izm:favs", left, nLeft === 0);  // 400/413: aktarılamaz
+        } catch {}
+      } else keep("izm:favs", left, nLeft === 0);
+    } else if (rawFavs !== null) drop("izm:favs");
+    if (rawChats !== null) {
+      const have = new Set(loadChats().map(c => c.id));
+      const fresh = validChats(rawChats).filter(c => !have.has(c.id));
+      // Sunucu her kullanıcıda en yeni CHAT_MAX sohbeti tutar, eskileri siler. Yalnız bu sınıra girenler aktarılır;
+      // girmeyenler cihazda kalır (yoksa sunucu aktarır aktarmaz siler ya da hesaptaki sohbetleri iter).
+      const top = new Set([...loadChats(), ...fresh].sort((x, y) => y.at - x.at).slice(0, CHAT_MAX).map(c => c.id));
+      const local = fresh.filter(c => top.has(c.id));
+      const left = fresh.filter(c => !top.has(c.id));  // sığmayanlar cihazda kalır
+      for (let i = 0; i < local.length; i++) {
+        const c = local[i];
+        const entry = { id: c.id, title: c.title.slice(0, 60), at: c.at, msgs: c.msgs.slice(-CHAT_MSGS) };
+        try {
+          const r = await api("/api/chats/" + encodeURIComponent(c.id), "PUT", { title: entry.title, at: entry.at, msgs: entry.msgs });
+          if (r.ok) cloud.chats = [...loadChats(), entry].sort((a, b) => b.at - a.at).slice(0, CHAT_MAX);
+          else if (r.status !== 400 && r.status !== 413) left.push(c);  // 400/413: aktarılamaz, tekrar denenmez
+          if (r.status === 401) { authLost = true; left.push(...local.slice(i + 1)); break; }
+        } catch { left.push(c); }
+      }
+      keep("izm:chats", left, left.length === 0);
+    }
+    drawDrawer(); drawHomeFavs(); refreshStars();
+    return !authLost;
   }
   authForm.addEventListener("submit", async e => {
     e.preventDefault(); if (authGo.disabled) return;
     const email = authEmail.value.trim(), password = authPass.value;
     if (!email || !authEmail.checkValidity()) { authMsgKey = "a_bad_email"; drawAuth(); authEmail.focus(); return; }
-    if (password.length < 8 || password.length > 72) { authMsgKey = "a_bad_password"; drawAuth(); authPass.focus(); return; }
+    if (password.length < 8 || new TextEncoder().encode(password).length > 72) { authMsgKey = "a_bad_password"; drawAuth(); authPass.focus(); return; }
     authGo.disabled = true; authGo.textContent = t("authBusy"); authMsg.textContent = "";
     try {
       const res = await api(signup ? "/api/auth/register" : "/api/auth/login", "POST", { email, password });
@@ -1347,7 +1479,7 @@
   authLang.addEventListener("change", () => { store.set("lang", authLang.value); setLang(authLang.value); });
   document.getElementById("logout").addEventListener("click", async () => {
     try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
-    cloud.email = null; cloud.favs = null; cloud.chats = []; favs = loadFavs(); saveOk = true;
+    ready = false; shownEmail = null; cloud.email = null; cloud.favs = null; cloud.chats = []; pending.clear(); favs = loadFavs(); saveOk = true;
     newChat(); refreshStars(); drawDrawer(); showAuth("");
   });
 
@@ -1358,7 +1490,7 @@
       const res = await fetch("/api/me");
       const d = await res.json().catch(() => ({}));
       if (res.ok && typeof d.email === "string") {
-        await enterApp(d.email);
+        if (!await enterApp(d.email)) return;
         const id = cur.get(), c = id && loadChats().find(x => x.id === id); if (c) openChat(c);
         return;
       }
