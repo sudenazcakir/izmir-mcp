@@ -436,7 +436,7 @@ async def plan_transit_trip(origin: str, destination: str, origin_lat: float | N
         meta.notes.append("ESHOT canlı otobüs verisi şu an alınamıyor; otobüs seçenekleri gösterilemedi. Metro, İZBAN ve "
                           "vapur seçenekleri tarifeden hesaplandı. Otobüs için Google Haritalar bağlantısına bakılabilir.")
     if bus_partial:
-        meta.notes.append(f"ESHOT, başlangıca yakın {bus_partial} durak için şu an cevap vermedi (yoğunluk); otobüs "
+        meta.notes.append(f"ESHOT, başlangıca yakın {bus_partial} durak için şu an cevap vermedi; otobüs "
                           "seçenekleri eksik olabilir.")
     other = [u for u in unavailable if u != "ESHOT"]
     if other:

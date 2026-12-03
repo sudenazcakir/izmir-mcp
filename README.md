@@ -35,7 +35,7 @@ duraklara yaklaşan ESHOT otobüslerine bakılır: aynı otobüs varış tarafı
 kalan durak farkından, yoksa hat adı varış yönünü gösteriyorsa (ör. `TINAZTEPE - KONAK`) mesafeden hesaplanır.
 ESHOT çökerse otobüs seçenekleri düşer, sonuçta `unavailable: ["ESHOT"]` yazar ve raylı/vapur seçenekleri yine verilir.
 Her kaynak en fazla 12 sn beklenir. ESHOT istek sınırı koyuyor (429): sorgu başına en fazla 6 durağa
-bakılır, 429 dönen istek 1,5 sn sonra bir kez yeniden denenir; yine de cevap vermeyen durak
+bakılır, 429 dönen istek 1,5–2 sn sonra bir kez yeniden denenir (429 devre kesiciyi açmaz); yine de cevap vermeyen durak
 olursa sonuçta "otobüs seçenekleri eksik olabilir" notu yer alır. Aktarmalı rotalar şimdilik yok; onlar için Google
 Haritalar bağlantısı.
 
