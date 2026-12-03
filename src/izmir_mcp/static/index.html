@@ -1400,6 +1400,8 @@
     try { rawFavs = JSON.parse(localStorage.getItem("izm:favs") || "null"); } catch {}
     try { rawChats = JSON.parse(localStorage.getItem("izm:chats") || "null"); } catch {}
     const drop = k => { try { localStorage.removeItem(k); } catch {} };
+    // Yalnız aktarılmamış kayıtlar cihazda kalır; aktarılanlar silinir (yoksa hesaptan silinince geri gelirler).
+    const keep = (k, v, empty) => { if (empty) drop(k); else try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
     if (rawFavs && typeof rawFavs === "object") {
       const before = loadFavs(), merged = {}, prev = cloud.favs;
       for (const kind of ["stops", "lines", "pharmacies", "weather"])
@@ -1408,22 +1410,21 @@
       cloud.favs = prev;
       // Cihazdaki geçerli kayıtlar: sığmayan varsa cihazda kalır, kaybolmaz.
       const localValid = (() => { cloud.favs = rawFavs; const v = loadFavs(); cloud.favs = prev; return v; })();
-      let added = false, cut = false;
+      let added = false, nLeft = 0;
+      const left = {};
       for (const kind of Object.keys(after)) {
-        for (const f of localValid[kind]) {
-          const inAfter = after[kind].some(a => a.key === f.key), inBefore = before[kind].some(b => b.key === f.key);
-          if (inAfter && !inBefore) added = true;
-          if (!inAfter) cut = true;
-        }
+        left[kind] = localValid[kind].filter(f => !after[kind].some(a => a.key === f.key));  // sığmayanlar
+        nLeft += left[kind].length;
+        if (localValid[kind].some(f => !before[kind].some(b => b.key === f.key) && after[kind].some(a => a.key === f.key))) added = true;
       }
       if (added) {
         try {
           const r = await api("/api/favs", "PUT", { favs: after });
           if (r.status === 401) authLost = true;
           if (r.ok) { cloud.favs = after; favs = loadFavs(); }
-          if ((r.ok && !cut) || r.status === 400 || r.status === 413) drop("izm:favs");  // 400/413: aktarılamaz
+          if (r.ok || r.status === 400 || r.status === 413) keep("izm:favs", left, nLeft === 0);  // 400/413: aktarılamaz
         } catch {}
-      } else if (!cut) drop("izm:favs");
+      } else keep("izm:favs", left, nLeft === 0);
     } else if (rawFavs !== null) drop("izm:favs");
     if (rawChats !== null) {
       const have = new Set(loadChats().map(c => c.id));
@@ -1431,18 +1432,19 @@
       // Sunucu her kullanıcıda en yeni CHAT_MAX sohbeti tutar, eskileri siler. Yalnız bu sınıra girenler aktarılır;
       // girmeyenler cihazda kalır (yoksa sunucu aktarır aktarmaz siler ya da hesaptaki sohbetleri iter).
       const top = new Set([...loadChats(), ...fresh].sort((x, y) => y.at - x.at).slice(0, CHAT_MAX).map(c => c.id));
-      const local = fresh.filter(c => top.has(c.id)), cut = local.length < fresh.length;
-      let allDone = !cut;
-      for (const c of local) {
+      const local = fresh.filter(c => top.has(c.id));
+      const left = fresh.filter(c => !top.has(c.id));  // sığmayanlar cihazda kalır
+      for (let i = 0; i < local.length; i++) {
+        const c = local[i];
         const entry = { id: c.id, title: c.title.slice(0, 60), at: c.at, msgs: c.msgs.slice(-CHAT_MSGS) };
         try {
           const r = await api("/api/chats/" + encodeURIComponent(c.id), "PUT", { title: entry.title, at: entry.at, msgs: entry.msgs });
           if (r.ok) cloud.chats = [...loadChats(), entry].sort((a, b) => b.at - a.at).slice(0, CHAT_MAX);
-          else if (r.status !== 400 && r.status !== 413) allDone = false;
-          if (r.status === 401) { authLost = true; break; }
-        } catch { allDone = false; }
+          else if (r.status !== 400 && r.status !== 413) left.push(c);  // 400/413: aktarılamaz, tekrar denenmez
+          if (r.status === 401) { authLost = true; left.push(...local.slice(i + 1)); break; }
+        } catch { left.push(c); }
       }
-      if (allDone) drop("izm:chats");
+      keep("izm:chats", left, left.length === 0);
     }
     drawDrawer(); drawHomeFavs(); refreshStars();
     return !authLost;
