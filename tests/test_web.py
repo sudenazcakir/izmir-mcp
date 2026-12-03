@@ -1,10 +1,12 @@
+import asyncio
 import json
 from types import SimpleNamespace as NS
 
 import pytest
 from starlette.requests import Request
-from starlette.testclient import TestClient
+from starlette.testclient import TestClient as _TestClient
 
+from izmir_mcp.accounts import MemoryAccountStore
 from izmir_mcp.config import Settings
 from izmir_mcp.web import (
     MAX_HISTORY_CHARS,
@@ -13,13 +15,29 @@ from izmir_mcp.web import (
     RateLimiter,
     clean_history,
     client_ip,
-    create_app,
     extract_places,
     extract_trip,
     extract_weather,
     live_payload,
     parse_location,
 )
+from izmir_mcp.web import create_app as _create_app
+
+
+def create_app(s=None, client=None, **kw):
+    """Sohbet ve canlı harita giriş istediği için testler hazır bir oturumla çalışır (hesap uçları
+    test_web_accounts.py'de)."""
+    store = MemoryAccountStore()
+    app = _create_app(s, client, auth=object(), accounts=store, **kw)
+    app.test_token = asyncio.run(store.create_session("u-test", "test@example.com", 1))
+    return app
+
+
+class TestClient(_TestClient):
+    def __init__(self, app, **kw):
+        super().__init__(app, **kw)
+        if getattr(app, "test_token", None):
+            self.cookies.set("izm_session", app.test_token)
 
 
 class FakeMessages:
