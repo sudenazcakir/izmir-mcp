@@ -306,3 +306,15 @@ def test_numbered_places_do_not_match_each_other():
     assert not evka3 <= set(planner._to_part("KONAK - EVKA-1").split())
     assert evka3 <= set(planner._to_part("KONAK - EVKA-3").split())
     assert evka3 <= set(planner._to_part("Tınaztepe - Evka 3 Metro").split())
+
+
+async def test_metro_just_before_service_ends_uses_next_morning(schedules, no_buses):
+    r = await plan_transit_trip("Bornova", "Konak", now=datetime(2026, 12, 3, 0, 18, tzinfo=IZMIR_TZ))  # Perş. 00:18
+    m = next(o for o in r.options if o.mode == "metro")
+    assert m.departure_times == ["06:00"] and "çalışmıyor" in m.note
+
+
+async def test_metro_near_end_of_contiguous_span_keeps_running(schedules, no_buses):
+    r = await plan_transit_trip("Bornova", "Konak", now=datetime(2026, 12, 2, 19, 59, tzinfo=IZMIR_TZ))
+    m = next(o for o in r.options if o.mode == "metro")
+    assert m.departure_times == [] and m.headway_min == 5

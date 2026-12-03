@@ -115,7 +115,11 @@ def _metro_headway(rows: list[dict], now: datetime) -> tuple[float | None, datet
         return None, None
     for start, end, gap in spans:
         if start <= now < end:
-            return gap, None
+            # Aralığın sonuna ortalama bekleme kadar kala (ör. 00:18, son sefer 00:20) bitişik bir aralık yoksa
+            # bu trene yetişildiği varsayılamaz: kapalı servis gibi sıradaki sefere geç.
+            if now + timedelta(minutes=gap / 2) <= end or any(s0 == end for s0, _, _ in spans):
+                return gap, None
+            break
     upcoming = next((sp for sp in spans if sp[0] > now), None)
     if upcoming is not None:  # ilk seferden önce ya da iki tarife aralığı arasındaki boşlukta
         return upcoming[2], upcoming[0]
