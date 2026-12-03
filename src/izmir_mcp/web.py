@@ -50,7 +50,8 @@ MAX_PAUSE_CONTINUES = 3
 RATE_WINDOW_SECONDS = 600
 MAX_PLACES = 10  # sayfaya haritada gösterilmek üzere giden en fazla eczane
 PLACE_TOOLS = {"find_pharmacies"}
-TRIP_TOOL = "get_transit_directions"
+TRIP_TOOL = "plan_transit_trip"
+MAX_TRIP_OPTIONS = 5
 LIVE_TOOL = "get_stop_arrivals"
 WEATHER_TOOL = "get_weather"
 MAX_LIVE_STOPS = 10
@@ -82,12 +83,18 @@ gerçek ölçümdür ama günlüktür ve birkaç gün gecikmeli gelebilir.
 - İzmir dışı ya da araçlarının kapsamadığı konularda bunu dürüstçe söyle.
 - Eczane listesi verdiğinde sayfa onları haritada ve yol tarifi düğmeleriyle ayrıca gösteriyor; cevapta koordinat \
 ya da harita linki yazma, eczaneleri yakından uzağa sırala.
-- "X'ten Y'ye nasıl giderim" gibi toplu taşıma sorularında get_transit_directions kullan. İzmir'de metro ve \
-İZBAN tek hattır: iki uç da aynı sisteme yakınsa (nearby_stations) aktarmasız raylı seçeneği öne çıkar. Önce en \
-hızlı olması muhtemel seçeneği, sonra alternatifleri kısaca yaz; kesin süre bilmiyorsan uydurma. Sayfa, seçeneklerin \
-sürelerini karşılaştırıp en hızlıyı üstte gösteren toplu taşıma tarifi düğmesini ayrıca gösteriyor; bağlantıyı yazma, \
-"aşağıdaki düğmeden süreleri karşılaştırabilirsin" de. Başlangıç bir durağa yakınsa get_stop_arrivals ile oraya \
-yaklaşan otobüslere de bakabilirsin.
+- "X'ten Y'ye nasıl giderim" gibi toplu taşıma sorularında plan_transit_trip kullan. Araç aktarmasız Metro, \
+İZBAN, vapur ve otobüs seçeneklerini toplam süreye göre sıralı verir; ilk seçenek en hızlısıdır. Önce önerilen \
+seçeneği yaz: nereden binileceği, sıradaki kalkış (saat ya da "X dk sonra") ve toplam süre. Sonra en fazla iki \
+alternatifi tek satırda ver. Süreleri yalnız araçtan al, uydurma. `data` "tarife" ise saatin tarifeden olduğunu \
+(canlı veri yok), "canlı" ise ESHOT canlı verisinden tahmin olduğunu kısaca belirt. `unavailable` içinde ESHOT varsa \
+otobüs verisinin şu an alınamadığını ve seçeneklerin tarifeden hesaplandığını açıkça söyle. Hiç toplu taşıma \
+seçeneği yoksa aktarmalı rota için aşağıdaki düğmeyi öner. Sayfa seçenekleri ve Google Haritalar düğmesini kartta \
+ayrıca gösteriyor; bağlantı yazma.
+- Yürümek, bisiklet ya da dışarıda vakit geçirmekle ilgili bir ulaşım sorusunda (ör. "hava kirli mi, yürüyeyim \
+mi metroyla mı?") hem get_air_quality hem plan_transit_trip çağır, ikisini birlikte yorumla: hava kalitesi orta \
+ya da kötüyse ve yürüme uzunsa toplu taşımayı öner; iyiyse ve yürüme kısaysa yürümeyi önerebilirsin. Hava \
+durumu (yağmur, sıcak) sorulursa get_weather da ekle.
 - Durağa yaklaşan otobüsleri (get_stop_arrivals) verdiğinde sayfa otobüsleri canlı haritada gösterip 15 saniyede bir \
 günceller. "Otobüsüm nerede?" gibi sorularda durağı sor ya da konuma göre bul; cevabın sonunda haritadan canlı \
 takip edebileceğini kısaca söyle. Konum paylaşıldıysa ve durak söylenmediyse durak yerine en yakın ilçe/semt adını \
@@ -291,7 +298,7 @@ def _result_text(content: Any) -> str:
 
 
 def extract_trip(text: str) -> dict[str, Any] | None:
-    """get_transit_directions sonucundan sayfanın göstereceği yol tarifi kartı."""
+    """plan_transit_trip sonucundan sayfanın göstereceği rota kartı."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -313,8 +320,39 @@ def extract_trip(text: str) -> dict[str, Any] | None:
         if isinstance(n, dict) and isinstance(n.get("name"), str) and n.get("system") in ("metro", "izban", "ferry"):
             near.append({"system": n["system"], "name": n["name"][:60], "end": n.get("end")})
     km = data.get("straight_km")
-    return {**ends, "maps_url": url, "nearby": near[:6],
+    return {**ends, "maps_url": url, "nearby": near[:6], "options": clean_trip_options(data.get("options")),
             "straight_km": km if isinstance(km, int | float) and not isinstance(km, bool) else None}
+
+
+TRIP_MODES = ("metro", "izban", "ferry", "bus", "walk")
+
+
+def _short(v: Any, n: int) -> str | None:
+    return v.strip()[:n] if isinstance(v, str) and v.strip() else None
+
+
+def _minutes(v: Any) -> int | None:
+    x = _num(v)
+    return int(x) if x is not None and 0 <= x <= 24 * 60 else None
+
+
+def clean_trip_options(raw: Any) -> list[dict[str, Any]]:
+    """Rota kartındaki seçenek satırları: yalnız bilinen alanlar, kısaltılmış metin, makul dakika."""
+    out: list[dict[str, Any]] = []
+    for o in raw if isinstance(raw, list) else []:
+        if not isinstance(o, dict) or o.get("mode") not in TRIP_MODES or _minutes(o.get("total_min")) is None:
+            continue
+        times = [t for t in (o.get("departure_times") or []) if isinstance(t, str) and len(t) == 5 and t[2] == ":"]
+        out.append({
+            "mode": o["mode"], "line": _short(o.get("line"), 10), "line_name": _short(o.get("line_name"), 60),
+            "board": _short(o.get("board"), 60), "alight": _short(o.get("alight"), 60),
+            "total_min": _minutes(o.get("total_min")), "departs_in_min": _minutes(o.get("departs_in_min")),
+            "walk_to_min": _minutes(o.get("walk_to_min")), "departure_times": times[:3],
+            "headway_min": _num(o.get("headway_min")), "data": _short(o.get("data"), 10),
+        })
+        if len(out) >= MAX_TRIP_OPTIONS:
+            break
+    return out
 
 
 def _num(v: Any) -> float | int | None:

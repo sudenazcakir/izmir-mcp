@@ -25,13 +25,16 @@ def clear_arrivals_cache() -> None:
     _arrivals_cache.clear()
 
 
-async def approaching_buses(stop_id: str) -> list[dict[str, Any]]:
-    """Durağa yaklaşan otobüsler. Alanlar: HatNumarasi, HatAdi, KalanDurakSayisi, KoorX(enlem), KoorY(boylam)…"""
+async def approaching_buses(stop_id: str, retries: int | None = None) -> list[dict[str, Any]]:
+    """Durağa yaklaşan otobüsler. Alanlar: HatNumarasi, HatAdi, KalanDurakSayisi, KoorX(enlem), KoorY(boylam)…
+
+    retries=0: rota planlayıcı gibi süre bütçesi olan çağrılar için tekrar denemeden tek istek.
+    """
     hit = _arrivals_cache.get(stop_id)
     if hit is not None and time.monotonic() - hit[0] < ARRIVALS_TTL:
         return hit[1]
     base = get_settings().izmir_api_base
-    data = await get_json(f"{base}/api/iztek/duragayaklasanotobusler/{stop_id}", source=SOURCE)
+    data = await get_json(f"{base}/api/iztek/duragayaklasanotobusler/{stop_id}", source=SOURCE, retries=retries)
     result = data if isinstance(data, list) else []
     if len(_arrivals_cache) >= _ARRIVALS_MAX:
         now = time.monotonic()

@@ -13,14 +13,14 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import tools
+from . import planner, tools
 from .models import (
     AirQualityResult,
     AnnouncementsResult,
     PharmacyResult,
     SourceStatusResult,
     StopArrivals,
-    TransitDirections,
+    TransitPlan,
     WeatherResult,
 )
 
@@ -28,8 +28,8 @@ mcp = MCPServer(
     name="izmir-open-data",
     title="İzmir Açık Veri",
     instructions=(
-        "İzmir Büyükşehir Belediyesi açık verisi: ESHOT otobüs varışları ve hat duyuruları, nöbetçi eczaneler, "
-        "hava kalitesi. "
+        "İzmir Büyükşehir Belediyesi açık verisi: ESHOT otobüs varışları ve hat duyuruları, Metro/İZBAN/vapur/otobüs "
+        "rota planı, nöbetçi eczaneler, hava durumu ve hava kalitesi. "
         "Varış süreleri tahminidir (ESHOT dakika vermez). Bir araç `error` döndürürse kullanıcıya "
         "kaynağın şu an cevap vermediğini açıkça söyle, veri uydurma. `circuit_open` hatası, kaynağın art arda "
         "hata verdiği için bir süre denenmediği anlamına gelir. "
@@ -77,24 +77,26 @@ async def find_pharmacies(
 
 
 @mcp.tool(
-    title="Toplu taşıma yol tarifi",
+    title="Toplu taşıma rota planı",
     description=(
-        "İzmir'de bir yerden bir yere toplu taşımayla nasıl gidileceği sorulduğunda kullan (ör. 'Bornova'dan "
-        "Konak'a nasıl giderim?'). İki ucu (ilçe, semt, metro/İZBAN istasyonu, iskele ya da durak) koordinata "
-        "çevirir, uçlara yakın metro/İZBAN istasyonlarını ve iskeleleri listeler ve Google Haritalar toplu taşıma "
-        "tarifi bağlantısı (maps_url) verir. Kullanıcı konumunu paylaştıysa ve 'buradan/konumumdan' diyorsa "
-        "origin='konumum' ile origin_lat/origin_lon ver. Başlangıçtaki durağa yaklaşan otobüsler için ayrıca "
-        "get_stop_arrivals kullanılabilir."
+        "İzmir'de bir yerden bir yere nasıl gidileceği sorulduğunda kullan (ör. 'Bornova'dan Konak'a şimdi nasıl "
+        "giderim?'). Metro, İZBAN, İZDENİZ vapuru ve ESHOT otobüsleriyle AKTARMASIZ seçenekleri hesaplar ve toplam "
+        "süreye göre sıralar (ilk seçenek en hızlısı): yürüme, bekleme, yolculuk süresi ve sıradaki kalkış saatleri. "
+        "Otobüs gelişi ESHOT canlı verisinden tahmin; Metro/İZBAN/vapur için canlı veri yok, saatler tarifeden "
+        "(`data` alanı). 10 km'den kısa yollarda yürüme seçeneği de vardır. ESHOT çökerse otobüs seçenekleri düşer ve "
+        "`unavailable` alanında yazar. Aktarmalı rotalar için maps_url (Google Haritalar). Uçlar ilçe, semt, "
+        "metro/İZBAN istasyonu, iskele ya da durak adı olabilir. Kullanıcı konumunu paylaştıysa ve 'buradan/"
+        "konumumdan' diyorsa origin='konumum' ile origin_lat/origin_lon ver."
     ),
     annotations=READ_ONLY,
 )
-async def get_transit_directions(
+async def plan_transit_trip(
     origin: Annotated[str, Field(description="Başlangıç yeri, ör. 'Bornova' ya da 'konumum'")],
     destination: Annotated[str, Field(description="Varış yeri, ör. 'Konak İskele'")],
     origin_lat: Annotated[float | None, Field(description="Kullanıcının enlemi (isteğe bağlı)")] = None,
     origin_lon: Annotated[float | None, Field(description="Kullanıcının boylamı (isteğe bağlı)")] = None,
-) -> TransitDirections:
-    return await tools.get_transit_directions(origin, destination, origin_lat, origin_lon)
+) -> TransitPlan:
+    return await planner.plan_transit_trip(origin, destination, origin_lat, origin_lon)
 
 
 @mcp.tool(

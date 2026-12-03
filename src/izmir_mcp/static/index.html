@@ -246,6 +246,15 @@
   .trip .go { display: block; text-align: center; text-decoration: none; font-weight: 600; border-radius: 14px;
     padding: 11px 14px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-ink); }
   .trip .map { height: 200px; }
+  .trip .opts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .trip .opts li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; align-items: center;
+    border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+  .trip .opts li.best { border-color: var(--accent); background: var(--accent-soft); }
+  .trip .opts .m { font-size: 18px; text-align: center; }
+  .trip .opts b { display: block; font-size: 14px; overflow-wrap: anywhere; }
+  .trip .opts small { display: block; font-size: 12.5px; opacity: .8; overflow-wrap: anywhere; }
+  .trip .opts .tot { font-weight: 700; white-space: nowrap; font-size: 14px; }
+  .trip .opts .tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--accent); }
   .pin.b { background: #c2410c; }
   .live { white-space: normal; margin-top: 12px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
   .live .rows, .places { grid-template-columns: minmax(0, 1fr); }
@@ -350,8 +359,8 @@
           <button type="button" data-i18n="ex2">Otobüsüm nerede? Bornova Metro'ya gelenleri haritada göster</button>
         </div></section>
         <section class="cat"><h3><i>🧭</i><span data-i18n="catRoute">Yol tarifi</span></h3><div class="examples">
-          <button type="button" data-i18n="ex3">Bornova'dan Konak'a toplu taşımayla nasıl giderim?</button>
-          <button type="button" data-i18n="ex4">Konak İskele'ye hangi otobüsler yaklaşıyor?</button>
+          <button type="button" data-i18n="ex3">Bornova'dan Konak'a şimdi nasıl giderim?</button>
+          <button type="button" data-i18n="ex4">Hava kirli mi? Bornova'dan Konak'a yürüyeyim mi, Metro'yla mı gideyim?</button>
         </div></section>
         <section class="cat"><h3><i>💊</i><span data-i18n="catPharm">Nöbetçi eczane</span></h3><div class="examples">
           <button type="button" data-i18n="ex5">Buca'da bugün nöbetçi eczane hangisi?</button>
@@ -429,6 +438,34 @@
 
   const SYS = () => ({ metro: "🚇 Metro", izban: "🚆 İZBAN", ferry: t("ferry") });
   const placeName = p => p.kind === "user" ? t("you") : p.name;  // sunucu kullanıcının konumunu "Konumun" diye adlandırıyor
+  // Rota planı seçenekleri (plan_transit_trip). Eski kayıtlı sohbetlerde seçenek yoktur: kart eskisi gibi çizilir.
+  const hasOpts = trip => Array.isArray(trip.options) && trip.options.some(o => o && o.mode !== "walk");
+  const fill = (k, vars) => t(k).replace(/\{(\w+)\}/g, (_, v) => vars[v]);
+  const MODE_ICON = { metro: "🚇", izban: "🚆", ferry: "⛴️", bus: "🚌", walk: "🚶" };
+  function tripOptions(opts) {
+    // Yalnız yürüme varsa toplu taşıma hesaplanamamıştır: "en hızlı" diye gösterme, Google Haritalar düğmesi yeter.
+    if (!Array.isArray(opts) || !opts.some(o => o && o.mode !== "walk")) return "";
+    const rows = opts.filter(o => o && MODE_ICON[o.mode] && num(o.total_min)).slice(0, 5).map((o, i) => {
+      const name = o.mode === "walk" ? t("walkIt")
+        : o.mode === "bus" ? t("busMode") + (str(o.line) ? " " + o.line : "")
+        : ({ metro: "Metro", izban: "İZBAN", ferry: t("ferryName") })[o.mode];
+      const route = str(o.board) && str(o.alight) && o.mode !== "walk" ? " · " + o.board + " → " + o.alight : "";
+      const bits = [];
+      if (o.mode === "bus" && str(o.line_name)) bits.push(o.line_name);
+      if (o.mode === "metro" && str(o.line_name)) bits.push(o.line_name.replace(/ yönü$/, "") + " " + t("dir"));
+      if (num(o.walk_to_min) && o.walk_to_min > 0 && o.mode !== "walk") bits.push(fill("walkTo", { n: o.walk_to_min }));
+      if (o.mode === "bus" && num(o.departs_in_min)) bits.push(fill("busIn", { n: o.departs_in_min }));
+      if (o.mode === "metro" && num(o.headway_min)) bits.push(fill("every", { n: Math.round(o.headway_min * 10) / 10 }));
+      if (Array.isArray(o.departure_times) && o.departure_times.length)
+        bits.push(fill("departs", { t: o.departure_times.filter(str).join(", ") }));
+      if (str(o.data) && I18N.tr["data_" + o.data]) bits.push(t("data_" + o.data));
+      return '<li class="' + (i === 0 ? "best" : "") + '"><span class="m" aria-hidden="true">' + MODE_ICON[o.mode] + "</span><div>" +
+        (i === 0 ? '<span class="tag">' + t("fastest") + "</span>" : "") +
+        "<b>" + esc(name + route) + "</b><small>" + esc(bits.join(" · ")) + "</small></div>" +
+        '<span class="tot">~' + esc(String(o.total_min)) + " " + t("min") + "</span></li>";
+    }).join("");
+    return rows ? '<ol class="opts" aria-label="' + t("tripOpts") + '">' + rows + "</ol>" : "";
+  }
   function renderTrip(el, trip) {
     const box = document.createElement("div");
     box.className = "trip";
@@ -438,10 +475,12 @@
       '<div class="ends"><div><b>A</b>' + esc(placeName(trip.origin)) + '</div><div><b>B</b>' + esc(placeName(trip.destination)) +
       (trip.straight_km != null ? ' <span class="map-note">· ' + t("straight") + " " + esc(fmtKm(trip.straight_km)) + "</span>" : "") +
       "</div></div>" + (chips ? '<div class="chips">' + chips + "</div>" : "") +
+      tripOptions(trip.options) +
       '<div class="map" role="img" aria-label="' + t("tripMap") + '"></div>' +
       (str(trip.maps_url) && trip.maps_url.startsWith("https://www.google.com/maps/")
-        ? '<a class="go" href="' + esc(trip.maps_url) + '" target="_blank" rel="noopener">' + t("compare") + "</a>" : "") +
-      '<div class="map-note">' + t("tripNote") + "</div>";
+        ? '<a class="go" href="' + esc(trip.maps_url) + '" target="_blank" rel="noopener">' +
+          t(hasOpts(trip) ? "compareMore" : "compare") + "</a>" : "") +
+      '<div class="map-note">' + t(hasOpts(trip) ? "tripOptsNote" : "tripNote") + "</div>";
     el.appendChild(box);
     const mapEl = box.querySelector(".map");
     loadLeaflet().then(() => {
@@ -629,10 +668,10 @@
   const TOOL_NAMES = {
     tr: { get_stop_arrivals: "Otobüs varışları", find_pharmacies: "Eczaneler",
       get_air_quality: "Hava kalitesi", get_source_status: "Kaynak durumu", get_announcements: "Duyurular",
-      get_transit_directions: "Yol tarifi", get_weather: "Hava durumu" },
+      plan_transit_trip: "Rota planı", get_transit_directions: "Yol tarifi", get_weather: "Hava durumu" },
     en: { get_stop_arrivals: "Bus arrivals", find_pharmacies: "Pharmacies",
       get_air_quality: "Air quality", get_source_status: "Source status", get_announcements: "Announcements",
-      get_transit_directions: "Directions", get_weather: "Weather" },
+      plan_transit_trip: "Route plan", get_transit_directions: "Directions", get_weather: "Weather" },
   };
   const log = document.getElementById("log"), scroll = document.getElementById("scroll");
   const form = document.getElementById("form"), q = document.getElementById("q"), send = document.getElementById("send");
@@ -672,7 +711,8 @@
       catBus: "Otobüs", catRoute: "Yol tarifi", catPharm: "Nöbetçi eczane", catWx: "Hava ve giyim",
       ex1: "Bornova Metro durağına sıradaki otobüs ne zaman?",
       ex2: "Otobüsüm nerede? Bornova Metro'ya gelenleri haritada göster",
-      ex3: "Bornova'dan Konak'a toplu taşımayla nasıl giderim?", ex4: "Konak İskele'ye hangi otobüsler yaklaşıyor?",
+      ex3: "Bornova'dan Konak'a şimdi nasıl giderim?",
+      ex4: "Hava kirli mi? Bornova'dan Konak'a yürüyeyim mi, Metro'yla mı gideyim?",
       ex5: "Buca'da bugün nöbetçi eczane hangisi?", ex6: "Bana en yakın nöbetçi eczane hangisi?",
       ex7: "Bugün Konak'ta ne giysem? Sabah, öğle, akşam", ex8: "Bornova'da hava kalitesi nasıl, akşam dışarı çıkılır mı?",
       locUse: "📍 Konumumu kullan", locOn: "📍 Konum açık", locHint: "Yakındaki eczane, durak ve yol tarifi için",
@@ -684,6 +724,11 @@
       ferry: "⛴️ Vapur", nearStart: " (başlangıca yakın)", nearEnd: " (varışa yakın)", straight: "kuş uçuşu",
       tripMap: "Başlangıç ve varış haritası", compare: "🚍 Toplu taşıma seçeneklerini karşılaştır",
       tripNote: "Google Haritalar seçenekleri sürelerine göre sıralar, en hızlısı en üstte.",
+      compareMore: "🗺️ Aktarmalı seçenekler için Google Haritalar",
+      tripOptsNote: "Aktarmasız seçenekler, en hızlısı üstte. Metro, İZBAN ve vapur saatleri tarifeden (canlı veri yok); otobüs gelişi ESHOT canlı verisinden tahmin.",
+      tripOpts: "Ulaşım seçenekleri", fastest: "En hızlı", every: "her {n} dk", busIn: "otobüs ~{n} dk sonra durakta",
+      departs: "kalkış {t}", walkIt: "Yürüyerek", busMode: "Otobüs", ferryName: "Vapur", dir: "yönü",
+      data_canlı: "canlı", data_tarife: "tarife", data_tahmin: "tahmin", walkTo: "{n} dk yürü",
       min: "dk", stopsLeft: "durak", stopLeft: "durak", stop: "Durak", stopNo: "Durak no:", liveStopped: "Canlı takip durdu (yeni bir soru soruldu).",
       liveMap: "Otobüslerin canlı konumu", liveEvery: "Canlı · 15 saniyede bir güncellenir", following: "Takipte",
       follow: "📍 Takip et", noBus: "Şu an bu durağa yaklaşan otobüs görünmüyor.",
@@ -723,7 +768,8 @@
       catBus: "Bus", catRoute: "Directions", catPharm: "On-duty pharmacy", catWx: "Weather and what to wear",
       ex1: "When is the next bus at the Bornova Metro stop?",
       ex2: "Where's my bus? Show the buses coming to Bornova Metro on a map",
-      ex3: "How do I get from Bornova to Konak by public transport?", ex4: "Which buses are approaching Konak İskele?",
+      ex3: "How do I get from Bornova to Konak right now?",
+      ex4: "Is the air polluted? Should I walk from Bornova to Konak or take the Metro?",
       ex5: "Which pharmacy is on duty in Buca today?", ex6: "Which on-duty pharmacy is nearest to me?",
       ex7: "What should I wear in Konak today? Morning, noon, evening",
       ex8: "How is the air quality in Bornova, is it OK to go out this evening?",
@@ -736,6 +782,11 @@
       ferry: "⛴️ Ferry", nearStart: " (near the start)", nearEnd: " (near the destination)", straight: "straight line",
       tripMap: "Map of start and destination", compare: "🚍 Compare public transport options",
       tripNote: "Google Maps sorts the options by travel time, fastest first.",
+      compareMore: "🗺️ Google Maps for routes with transfers",
+      tripOptsNote: "Direct options, fastest first. Metro, İZBAN and ferry times come from timetables (no live data); bus arrival is estimated from ESHOT live data.",
+      tripOpts: "Transport options", fastest: "Fastest", every: "every {n} min", busIn: "bus at stop in ~{n} min",
+      departs: "departs {t}", walkIt: "Walk", busMode: "Bus", ferryName: "Ferry", dir: "direction",
+      data_canlı: "live", data_tarife: "timetable", data_tahmin: "estimate", walkTo: "{n} min walk",
       min: "min", stopsLeft: "stops", stopLeft: "stop", stop: "Stop", stopNo: "Stop no.", liveStopped: "Live tracking stopped (a new question was asked).",
       liveMap: "Live bus positions", liveEvery: "Live · updates every 15 seconds", following: "Following",
       follow: "📍 Follow", noBus: "No buses are approaching this stop right now.",
@@ -1107,7 +1158,8 @@
       drawCards(wait, { tools: toolList, places: data.places, origin: userLoc, trip: data.trip, wx: wx && wx.place },
         () => { if (data.live && Array.isArray(data.live.stops) && data.live.stops.length) renderLive(wait, data.live); });
       // Konum saklanmaz: kullanıcının konumundan başlayan tarif ve konuma göre ölçülen uzaklıklar kayda girmez.
-      const trip = data.trip && !(data.trip.origin && data.trip.origin.kind === "user") ? data.trip : null;
+      // Seçenekler (kalkış saatleri, bekleme) o ana aittir: kayda girmez, sonradan açılan sohbette eski kart çizilir.
+      const trip = data.trip && !(data.trip.origin && data.trip.origin.kind === "user") ? { ...data.trip, options: undefined } : null;
       const places = Array.isArray(data.places) ? data.places.map(p => usedLoc ? { ...p, distance_km: null } : p) : [];
       transcript.push({ role: "user", content: text.trim() }, { role: "assistant", content: data.answer,
         places, trip, live: !!data.live, ...(wx ? { weather: wx } : {}), ...(usedLoc && places.length ? { nearMe: true } : {}) });
