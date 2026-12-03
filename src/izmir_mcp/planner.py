@@ -30,7 +30,8 @@ IZMIR_TZ = timezone(timedelta(hours=3))  # Türkiye 2016'dan beri yaz saati uygu
 MAX_WALK_KM = 1.5  # bir uçtan istasyona/iskeleye en fazla bu kadar kuş uçuşu yürüme
 MAX_WALK_OPTION_KM = 10.0
 BUS_STOP_RADIUS_M = 600
-MAX_BUS_STOPS_PER_END = 4  # uç başına 4 durak: sorgu başına en fazla 8 ESHOT isteği (429 sınırı)
+MAX_BUS_STOPS_PER_END = 3  # uç başına 3 durak: sorgu başına en fazla 6 ESHOT isteği (ESHOT 429 sınırı)
+ESHOT_CONCURRENCY = 2  # aynı anda en fazla 2 istek: Render'ın paylaşımlı IP'sinde 429'u azaltır
 MAX_BUS_OPTIONS = 3
 DEPARTURES_SHOWN = 3
 SERVICE_DAY_START_HOUR = 4  # 00:00-03:59 arası kalkışlar bir önceki günün tarifesine ait
@@ -260,11 +261,12 @@ def _dest_tokens(d: TripPoint) -> set[str]:
     return {w for w in n.split() if (len(w) >= 2 or w.isdigit()) and w not in GENERIC_WORDS}
 
 
-async def _stops_with_buses(pt: TripPoint) -> list[tuple[dict, list[dict]]]:
+async def _stops_with_buses(pt: TripPoint) -> tuple[list[tuple[dict, list[dict]]], int]:
+    """(cevap veren duraklar ve otobüsleri, cevap vermeyen durak sayısı). Hiçbiri cevap vermezse hata fırlatır."""
     stops = [s for s in await eshot.nearby_stops(pt.lat, pt.lon)
              if s.get("id") and s.get("lat") is not None and (s.get("distance_m") or 0) <= BUS_STOP_RADIUS_M]
     stops = sorted(stops, key=lambda s: s.get("distance_m") or 0)[:MAX_BUS_STOPS_PER_END]
-    sem = asyncio.Semaphore(4)
+    sem = asyncio.Semaphore(ESHOT_CONCURRENCY)
 
     async def fetch(s):
         async with sem:
@@ -277,17 +279,21 @@ async def _stops_with_buses(pt: TripPoint) -> list[tuple[dict, list[dict]]]:
         if fail is not None:
             raise fail
         raise res[0]
-    return ok
+    return ok, len(stops) - len(ok)
 
 
-async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOption]:
+async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> tuple[list[TripOption], int]:
+    """(otobüs seçenekleri, başlangıç tarafında cevap vermeyen durak sayısı)."""
     s = get_settings()
     origin_side, dest_side = await asyncio.gather(_stops_with_buses(o), _stops_with_buses(d), return_exceptions=True)
     if isinstance(origin_side, BaseException):
         raise origin_side
+    origin_side, origin_failed = origin_side
     if isinstance(dest_side, BaseException):  # varış tarafı yalnız doğrulama için: yoksa hat adına bakılır
         log.info("plan_transit_trip: destination stops unavailable: %r", dest_side)
         dest_side = []
+    else:
+        dest_side = dest_side[0]
     tokens = _dest_tokens(d)
     # aynı otobüs varış tarafındaki bir durağa da yaklaşıyor mu: bus_id -> en küçük kalan durak ve durak
     at_dest: dict[tuple, list[tuple[int, dict]]] = {}
@@ -354,7 +360,7 @@ async def bus_options(o: TripPoint, d: TripPoint, now: datetime) -> list[TripOpt
             )
             if line not in best or opt.total_min < best[line].total_min:
                 best[line] = opt
-    return sorted(best.values(), key=lambda x: x.total_min)[:MAX_BUS_OPTIONS]
+    return sorted(best.values(), key=lambda x: x.total_min)[:MAX_BUS_OPTIONS], origin_failed
 
 
 # ---------------------------------------------------------------- araç
@@ -407,6 +413,7 @@ async def plan_transit_trip(origin: str, destination: str, origin_lat: float | N
 
     options: list[TripOption] = []
     unavailable: list[str] = []
+    bus_partial = 0
     for source, r in zip(jobs, results, strict=True):
         if isinstance(r, SourceFailure | TimeoutError):
             unavailable.append(source)
@@ -414,8 +421,9 @@ async def plan_transit_trip(origin: str, destination: str, origin_lat: float | N
         elif isinstance(r, BaseException):
             log.exception("plan_transit_trip: %s failed", source, exc_info=r)
             unavailable.append(source)
-        elif isinstance(r, list):
-            options += r
+        elif isinstance(r, tuple):  # otobüs: (seçenekler, cevap vermeyen başlangıç durağı sayısı)
+            options += r[0]
+            bus_partial = r[1]
         elif r is not None:
             options.append(r)
 
@@ -429,6 +437,9 @@ async def plan_transit_trip(origin: str, destination: str, origin_lat: float | N
     if "ESHOT" in unavailable:
         meta.notes.append("ESHOT canlı otobüs verisi şu an alınamıyor; otobüs seçenekleri gösterilemedi. Metro, İZBAN ve "
                           "vapur seçenekleri tarifeden hesaplandı. Otobüs için Google Haritalar bağlantısına bakılabilir.")
+    if bus_partial:
+        meta.notes.append(f"ESHOT, başlangıca yakın {bus_partial} durak için şu an cevap vermedi (yoğunluk); otobüs "
+                          "seçenekleri eksik olabilir.")
     other = [u for u in unavailable if u != "ESHOT"]
     if other:
         meta.notes.append(f"Şu an cevap vermeyen kaynaklar: {', '.join(other)}; bu seçenekler listede yok.")

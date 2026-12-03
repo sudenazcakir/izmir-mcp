@@ -88,7 +88,8 @@ ya da harita linki yazma, eczaneleri yakından uzağa sırala.
 seçeneği yaz: nereden binileceği, sıradaki kalkış (saat ya da "X dk sonra") ve toplam süre. Sonra en fazla iki \
 alternatifi tek satırda ver. Süreleri yalnız araçtan al, uydurma. `data` "tarife" ise saatin tarifeden olduğunu \
 (canlı veri yok), "canlı" ise ESHOT canlı verisinden tahmin olduğunu kısaca belirt. `unavailable` içinde ESHOT varsa \
-otobüs verisinin şu an alınamadığını ve seçeneklerin tarifeden hesaplandığını açıkça söyle. Hiç toplu taşıma \
+otobüs verisinin şu an alınamadığını ve seçeneklerin tarifeden hesaplandığını açıkça söyle; `meta.notes` \
+otobüs seçeneklerinin eksik olabileceğini söylüyorsa bunu da kısaca belirt. Hiç toplu taşıma \
 seçeneği yoksa aktarmalı rota için aşağıdaki düğmeyi öner. Sayfa seçenekleri ve Google Haritalar düğmesini kartta \
 ayrıca gösteriyor; bağlantı yazma.
 - Yürümek, bisiklet ya da dışarıda vakit geçirmekle ilgili bir ulaşım sorusunda (ör. "hava kirli mi, yürüyeyim \

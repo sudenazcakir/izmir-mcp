@@ -34,7 +34,8 @@ async def approaching_buses(stop_id: str, retries: int | None = None) -> list[di
     if hit is not None and time.monotonic() - hit[0] < ARRIVALS_TTL:
         return hit[1]
     base = get_settings().izmir_api_base
-    data = await get_json(f"{base}/api/iztek/duragayaklasanotobusler/{stop_id}", source=SOURCE, retries=retries)
+    data = await get_json(f"{base}/api/iztek/duragayaklasanotobusler/{stop_id}", source=SOURCE, retries=retries,
+                          retry_on_429=True)
     result = data if isinstance(data, list) else []
     if len(_arrivals_cache) >= _ARRIVALS_MAX:
         now = time.monotonic()

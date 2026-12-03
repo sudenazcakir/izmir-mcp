@@ -1,0 +1,47 @@
+import httpx
+import pytest
+
+from izmir_mcp import http
+from izmir_mcp.config import get_settings
+from izmir_mcp.http import SourceFailure, get_json
+from izmir_mcp.sources import eshot
+
+
+@pytest.fixture
+def seq(fake, monkeypatch):
+    """Sırayla verilen durum kodlarını döndüren transport (fake fixture'ı ayarları ve önbelleği sıfırlıyor)."""
+    monkeypatch.setattr(get_settings(), "rate_limit_retry_seconds", 0)
+    calls: list[str] = []
+    statuses: list[int] = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        code = statuses.pop(0) if statuses else 200
+        return httpx.Response(code, json=[] if code == 200 else {"message": "API rate limit exceeded"})
+
+    http.set_client(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    return statuses, calls
+
+
+async def test_eshot_429_is_retried_once(seq):
+    statuses, calls = seq
+    statuses[:] = [429, 200]
+    assert await eshot.approaching_buses("40035", retries=0) == []
+    assert len(calls) == 2
+
+
+async def test_eshot_429_twice_fails(seq):
+    statuses, calls = seq
+    statuses[:] = [429, 429]
+    with pytest.raises(SourceFailure) as e:
+        await eshot.approaching_buses("40036", retries=0)
+    assert e.value.error.code == "source_unavailable" and "429" in e.value.error.message
+    assert len(calls) == 2
+
+
+async def test_other_sources_do_not_retry_429_by_default(seq):
+    statuses, calls = seq
+    statuses[:] = [429, 200]
+    with pytest.raises(SourceFailure):
+        await get_json("https://example.test/x", source="Open-Meteo", retries=0)
+    assert len(calls) == 1

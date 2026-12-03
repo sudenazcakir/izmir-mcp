@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     eshot_announcements_csv_url: str = "https://openfiles.izmir.bel.tr/211488/docs/eshot-otobus-hat-duyurulari.csv"
     http_timeout_seconds: float = 8.0
     http_retries: int = 3
+    rate_limit_retry_seconds: float = 1.5  # 429 dönen ESHOT isteği bu kadar bekleyip bir kez yeniden denenir
 
     # Demo c) için: virgülle ayrılmış kaynak adları (ör. "ESHOT"). Bu kaynaklara istek atılmaz, çökmüş gibi
     # davranılır. Yalnız demo ve deneme için; canlı sunucuda BOŞ olmalı.
