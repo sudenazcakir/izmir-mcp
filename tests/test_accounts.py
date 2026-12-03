@@ -136,3 +136,85 @@ async def test_wipe_variants(store):
     await store.put_chat("u1", chat(2))
     await store.wipe("u1", "all")
     assert await store.get_data("u1") == {"favs": None, "chats": []}
+
+
+# ---- Supabase Auth istemcisi ----
+
+import httpx  # noqa: E402
+
+from izmir_mcp.accounts import SOURCE_AUTH, AuthUnavailable, SupabaseAuth  # noqa: E402
+from izmir_mcp.breaker import BreakerState, breakers  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _fresh_breakers():
+    breakers.reset()
+    yield
+    breakers.reset()
+
+
+def fake_auth(handler):
+    calls = []
+
+    def wrap(req):
+        calls.append(req)
+        return handler(req)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(wrap))
+    return SupabaseAuth("https://proj.supabase.co", "anon-key", client=client), calls
+
+
+async def test_sign_in_ok_and_wrong():
+    def h(req):
+        body = __import__("json").loads(req.content)
+        if body["password"] == "dogru-sifre":
+            return httpx.Response(200, json={"access_token": "x", "user": {"id": "u1", "email": "a@b.co"}})
+        return httpx.Response(400, json={"code": "invalid_credentials"})
+
+    auth, calls = fake_auth(h)
+    assert await auth.sign_in("a@b.co", "dogru-sifre") == ("u1", "a@b.co")
+    assert await auth.sign_in("a@b.co", "yanlis-sifre") is None
+    assert calls[0].url.path == "/auth/v1/token" and calls[0].url.params["grant_type"] == "password"
+    assert calls[0].headers["apikey"] == "anon-key"
+
+
+async def test_sign_up_variants():
+    replies = iter([
+        httpx.Response(200, json={"access_token": "x", "user": {"id": "u1", "email": "a@b.co"}}),
+        httpx.Response(200, json={"id": "u2", "email": "b@b.co"}),  # doğrulama açık: oturum yok
+        httpx.Response(422, json={"code": "user_already_exists"}),
+        httpx.Response(422, json={"code": "weak_password"}),
+    ])
+    auth, calls = fake_auth(lambda req: next(replies))
+    assert await auth.sign_up("a@b.co", "12345678") == ("u1", "a@b.co")
+    assert await auth.sign_up("b@b.co", "12345678") == "confirm"
+    assert await auth.sign_up("a@b.co", "12345678") == "exists"
+    assert await auth.sign_up("a@b.co", "12345678") == "rejected"
+    assert calls[0].url.path == "/auth/v1/signup"
+
+
+async def test_auth_down_opens_breaker():
+    auth, calls = fake_auth(lambda req: (_ for _ in ()).throw(httpx.ConnectTimeout("timeout")))
+    for _ in range(3):
+        with pytest.raises(AuthUnavailable):
+            await auth.sign_in("a@b.co", "12345678")
+    assert breakers.health(SOURCE_AUTH).state == BreakerState.OPEN
+    with pytest.raises(AuthUnavailable):
+        await auth.sign_in("a@b.co", "12345678")
+    assert len(calls) == 3
+
+
+async def test_server_error_and_rate_limit_are_unavailable():
+    replies = iter([httpx.Response(500, json={}), httpx.Response(429, json={})])
+    auth, _ = fake_auth(lambda req: next(replies))
+    with pytest.raises(AuthUnavailable):
+        await auth.sign_in("a@b.co", "12345678")
+    with pytest.raises(AuthUnavailable):
+        await auth.sign_up("a@b.co", "12345678")
+
+
+async def test_wrong_password_does_not_trip_breaker():
+    auth, _ = fake_auth(lambda req: httpx.Response(400, json={"code": "invalid_credentials"}))
+    for _ in range(5):
+        assert await auth.sign_in("a@b.co", "yanlis-sifre") is None
+    assert breakers.health(SOURCE_AUTH).state == BreakerState.CLOSED

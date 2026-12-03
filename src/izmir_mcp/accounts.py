@@ -16,6 +16,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+import httpx
+
+from .breaker import breakers
+
 log = logging.getLogger(__name__)
 
 FAV_KINDS = ("stops", "lines", "pharmacies", "weather")
@@ -316,3 +320,87 @@ class PgAccountStore:
         if what in ("favs", "all"):
             steps.append((SQL_WIPE_FAVS, {"user_id": user_id}))
         await self._run(*steps)
+
+
+# ---- Supabase Auth ----
+
+SOURCE_AUTH = "Supabase Auth"
+AUTH_TIMEOUT_SECONDS = 8.0
+SignUp = tuple[str, str] | Literal["confirm", "exists", "rejected"]
+
+
+class AuthUnavailable(Exception):
+    """Supabase Auth'a şu an ulaşılamıyor ya da sınıra takıldık. Kullanıcıya 503 gösterilir."""
+
+
+class SupabaseAuth:
+    """Supabase Auth REST API'si (GoTrue). Yalnız kimlik doğrulamak için; dönen jetonlar saklanmaz.
+
+    Yanlış şifre, var olan e-posta gibi 4xx cevaplar kaynağın hatası değildir: devre kesiciye sayılmaz.
+    """
+
+    def __init__(self, url: str, anon_key: str, client: httpx.AsyncClient | None = None):
+        self.base = url.rstrip("/") + "/auth/v1"
+        self.headers = {"apikey": anon_key, "Content-Type": "application/json"}
+        self.client = client
+
+    def _http(self) -> httpx.AsyncClient:
+        if self.client is None:
+            self.client = httpx.AsyncClient(timeout=AUTH_TIMEOUT_SECONDS)
+        return self.client
+
+    async def _post(self, path: str, body: dict[str, str], params: dict[str, str] | None = None) -> httpx.Response:
+        if not breakers.allow(SOURCE_AUTH):
+            raise AuthUnavailable("circuit open")
+        try:
+            r = await self._http().post(self.base + path, json=body, params=params, headers=self.headers)
+        except httpx.HTTPError as e:
+            log.warning("supabase auth unreachable: %s", type(e).__name__)
+            breakers.record_failure(SOURCE_AUTH, f"Supabase Auth cevap vermedi ({type(e).__name__}).")
+            raise AuthUnavailable(type(e).__name__) from None
+        except BaseException:
+            breakers.release(SOURCE_AUTH)
+            raise
+        if r.status_code == 429:
+            log.warning("supabase auth rate limited")
+            breakers.record_rate_limited(SOURCE_AUTH, "Supabase Auth istek sınırına takıldı (429).")
+            raise AuthUnavailable("rate limited")
+        if r.status_code >= 500:
+            log.warning("supabase auth error: %s", r.status_code)
+            breakers.record_failure(SOURCE_AUTH, f"Supabase Auth hata verdi ({r.status_code}).")
+            raise AuthUnavailable(str(r.status_code))
+        breakers.record_success(SOURCE_AUTH)
+        return r
+
+    @staticmethod
+    def _json(r: httpx.Response) -> dict[str, Any]:
+        try:
+            data = r.json()
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _user(data: dict[str, Any]) -> tuple[str, str] | None:
+        user = data.get("user")
+        if isinstance(user, dict) and isinstance(user.get("id"), str) and isinstance(user.get("email"), str):
+            return user["id"], user["email"]
+        return None
+
+    async def sign_in(self, email: str, password: str) -> tuple[str, str] | None:
+        r = await self._post("/token", {"email": email, "password": password}, params={"grant_type": "password"})
+        if r.status_code != 200:
+            log.info("sign in refused: %s", r.status_code)
+            return None
+        return self._user(self._json(r))
+
+    async def sign_up(self, email: str, password: str) -> SignUp:
+        r = await self._post("/signup", {"email": email, "password": password})
+        data = self._json(r)
+        if r.status_code == 200:
+            user = self._user(data) if data.get("access_token") else None
+            return user or "confirm"
+        if data.get("code") in ("user_already_exists", "email_exists"):
+            return "exists"
+        log.info("sign up refused: %s %s", r.status_code, data.get("code"))
+        return "rejected"
