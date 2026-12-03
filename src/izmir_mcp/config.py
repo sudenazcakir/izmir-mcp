@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     chat_max_tokens: int = 2048
     chat_rate_limit: int = 20  # kullanıcı başına, 10 dakikada en fazla bu kadar soru
     chat_global_rate_limit: int = 200  # tüm IP'ler toplamı, 10 dakikada (harcama tavanı)
+    # IP başına sınır = kullanıcı sınırı × bu katsayı (sohbet ve giriş/kayıt). Okul Wi-Fi'ında bütün sınıf tek IP'dir;
+    # demo günü Render'da CHAT_IP_FACTOR ile artırılabilir.
+    chat_ip_factor: int = 3
     # /mcp ucunu koruyan paylaşılan anahtar. Boşsa /mcp herkese açıktır (yalnız yerelde böyle bırak).
     mcp_api_key: str | None = None
     # Claude API'nin MCP sunucumuza ulaşacağı herkese açık adres. Render bunu RENDER_EXTERNAL_URL olarak kendisi verir.

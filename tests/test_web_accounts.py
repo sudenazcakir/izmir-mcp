@@ -336,3 +336,18 @@ def test_successful_auth_loop_is_still_limited(env):
         codes = [login(tc).status_code for _ in range(2 * CHAT_IP_FACTOR + 1)]
     assert codes[: 2 * CHAT_IP_FACTOR - 1] == [200] * (2 * CHAT_IP_FACTOR - 1)
     assert codes[-1] == 429
+
+
+def test_chat_ip_factor_is_configurable(env):
+    """CHAT_IP_FACTOR ortam değişkeniyle IP sınırı artırılabilir (demo günü tek Wi-Fi'daki sınıf için)."""
+    with env.make(chat_rate_limit=1, chat_ip_factor=5) as tc:
+        tokens = []
+        for i in range(6):
+            tc.cookies.clear()
+            register(tc, email=f"f{i}@example.com")
+            tokens.append(tc.cookies.get("izm_session"))
+        tc.cookies.clear()
+        headers = {**ORIGIN, "X-Forwarded-For": "203.0.113.7"}
+        codes = [tc.post("/api/chat", json=ASK, headers={**headers, "Cookie": f"izm_session={t}"}).status_code
+                 for t in tokens]
+    assert codes == [200] * 5 + [429]
