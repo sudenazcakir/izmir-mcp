@@ -192,6 +192,18 @@ def test_client_ip_uses_last_forwarded_value():
     assert client_ip(Request({"type": "http", "headers": [], "client": ("9.9.9.9", 1)})) == "9.9.9.9"
 
 
+def test_client_ip_prefers_cloudflare_header():
+    """Render'ın önünde Cloudflare var: X-Forwarded-For'un son değeri istekten isteğe değişen bir proxy adresi.
+    Gerçek istemci CF-Connecting-IP'de (Cloudflare istemcinin yazdığını ezer)."""
+    def req(*h):
+        return Request({"type": "http", "headers": list(h), "client": ("10.0.0.1", 1)})
+
+    xff = (b"x-forwarded-for", b"203.0.113.7, 172.68.1.2")
+    assert client_ip(req(xff, (b"cf-connecting-ip", b"203.0.113.7"))) == "203.0.113.7"
+    assert client_ip(req(xff, (b"true-client-ip", b"2001:db8::1"))) == "2001:db8::1"
+    assert client_ip(req(xff, (b"cf-connecting-ip", b"bozuk-deger"))) == "172.68.1.2"  # IP değilse eski yol
+
+
 def test_global_limit_applies_across_ips():
     client, _ = fake_client(*[reply(text("ok")) for _ in range(3)])
     with TestClient(create_app(settings(chat_rate_limit=10, chat_global_rate_limit=2), client)) as tc:
