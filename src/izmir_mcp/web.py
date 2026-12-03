@@ -262,7 +262,7 @@ class Budget:
         return True
 
 
-CHAT_IP_FACTOR = 3  # bir IP'den 10 dakikada en fazla 3 kullanıcılık soru
+CHAT_IP_FACTOR = Settings.model_fields["chat_ip_factor"].default  # varsayılan; çalışırken settings.chat_ip_factor
 
 
 def client_ip(request: Request) -> str:
@@ -655,10 +655,11 @@ def create_app(
     limiter = RateLimiter(settings.chat_rate_limit, settings.chat_global_rate_limit)  # kullanıcı başına
     # IP başına da sınır: kayıt anında olduğundan tek IP çok hesap açıp toplam bütçeyi tüketemesin.
     # Kullanıcı sınırının birkaç katı: aynı ağı paylaşan (ör. okul Wi-Fi'ı) birkaç kişi birbirini engellemesin.
-    ip_limiter = RateLimiter(settings.chat_rate_limit * CHAT_IP_FACTOR, settings.chat_global_rate_limit * 50)
+    ip_factor = max(1, settings.chat_ip_factor)
+    ip_limiter = RateLimiter(settings.chat_rate_limit * ip_factor, settings.chat_global_rate_limit * 50)
     auth_limiter = RateLimiter(settings.auth_rate_limit, settings.auth_rate_limit * 50)  # başarısız denemeler
     # Başarılılar dahil tüm denemeler: döngüyle giriş/kayıt Supabase'in (sunucu IP'si başına) kotasını tüketmesin.
-    auth_all_limiter = RateLimiter(settings.auth_rate_limit * CHAT_IP_FACTOR, settings.auth_rate_limit * 50)
+    auth_all_limiter = RateLimiter(settings.auth_rate_limit * ip_factor, settings.auth_rate_limit * 50)
     if auth is None and accounts is None and settings.accounts_configured:
         auth = acc.SupabaseAuth(settings.supabase_url or "", settings.supabase_anon_key or "")
         accounts = acc.PgAccountStore(settings.database_url or "")

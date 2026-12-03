@@ -1164,7 +1164,7 @@
   // Hesaba yazılması bitmemiş ya da başarısız olmuş sohbetler: id -> { entry, doneSeq }. doneSeq, PUT başarıyla
   // bittiğinde syncSeq'in değeri (bitmediyse null). Bundan önce başlamış bir okuma bu sohbeti silinmiş saymasın.
   const pending = new Map();
-  let syncSeq = 0;
+  let syncSeq = 0, syncFail = "a_net";  // syncFail: son başarısız okumanın giriş ekranı mesajı
   // Ekran hemen güncellenir; sunucuya yazma başarısızsa kısa uyarı gösterilir ve hesaptaki hali yeniden okunur.
   function pushFavs() {
     syncSeq++;  // sürmekte olan okuma bu değişikliği geri almasın
@@ -1174,8 +1174,15 @@
   async function syncFromCloud() {
     const my = ++syncSeq, who = cloud.email;
     let d;
+    syncFail = "a_net";
     try {
-      const res = await api("/api/data"); if (!res.ok) return false;
+      const res = await api("/api/data");
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        syncFail = res.status === 401 ? "a_auth_required"
+          : typeof e.code === "string" && I18N.tr["a_" + e.code] ? "a_" + e.code : "a_generic";
+        return false;
+      }
       d = await res.json();
     } catch { return false; }
     if (who !== cloud.email) return false;  // bu arada çıkış ya da hesap değişikliği oldu
@@ -1396,7 +1403,7 @@
     cloud.email = email; document.getElementById("acct-email").textContent = email;
     if (!await syncFromCloud()) {  // hesap verisi okunamadıysa uygulamayı açma; tekrar giriş denenebilir
       cloud.email = null;
-      showAuth("a_net");
+      showAuth(syncFail);  // ağ yok, oturum düştü ya da hesap sistemi kapalı: her biri kendi mesajıyla
       return false;
     }
     if (!await importLocal()) { cloud.email = null; return false; }  // oturum düştü: giriş ekranı açık kalır
