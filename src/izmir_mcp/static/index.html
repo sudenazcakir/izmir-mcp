@@ -743,6 +743,7 @@
   };
   // ---- Hesap: favoriler ve sohbetler sunucuda, kullanıcıya bağlı. Oturum HttpOnly çerezde (JS göremez).
   const cloud = { email: null, favs: null, chats: [] };
+  let ready = false;  // giriş, ilk okuma ve eski kayıt aktarımı bitti
   // Eski sürümün cihazda tuttuğu favoriler ve sohbetler (izm:favs, izm:chats) girişten sonra hesaba aktarılır,
   // ancak sunucu kabul edince silinir (importLocal).
   // Bu sayfanın hesabı: başka sekmede hesap değiştiyse (çerez ortak) sunucu 409 account_changed döner,
@@ -987,7 +988,8 @@
     });
   }
   // Başka cihazda ya da sekmede yapılan değişiklikler: sekmeye geri dönülünce hesaptan yeniden okunur.
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && cloud.email) syncFromCloud(); });
+  // Giriş sürerken (ready false) çalışmaz: ilk okuma ve eski kayıt aktarımı yarışmasın.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && cloud.email && ready) syncFromCloud(); });
   window.addEventListener("storage", e => { if (e.key === null || e.key.startsWith("izm:")) drawDrawer(); });
   document.addEventListener("click", e => {
     const b = e.target.closest(".star"); if (!b) return;
@@ -1136,6 +1138,11 @@
     if (what !== "chats") { cloud.favs = null; favs = loadFavs(); refreshStars(); }
     if (what !== "favs") { cloud.chats = []; pending.clear(); saveOk = true; newChat(); }
     syncSeq++;
+    // Hesaba sığmadığı için cihazda kalan eski kayıtlar da silinir; yoksa sonraki girişte geri aktarılırlar.
+    try {
+      if (what !== "favs") localStorage.removeItem("izm:chats");
+      if (what !== "chats") localStorage.removeItem("izm:favs");
+    } catch {}
     document.getElementById("manage").open = false;
     drawDrawer(); drawHomeFavs(); focusPanel();
   }
@@ -1367,6 +1374,7 @@
     drawAuth(); authEmail.focus();
   }
   async function enterApp(email) {
+    ready = false;
     const other = cloud.email !== null && cloud.email !== email;
     if (cloud.email !== email) {  // önceki hesabın verisi bellekte kalmasın, yeni hesaba yazılmasın
       cloud.favs = null; cloud.chats = []; pending.clear(); favs = loadFavs(); saveOk = true;
@@ -1379,12 +1387,14 @@
       return false;
     }
     if (!await importLocal()) { cloud.email = null; return false; }  // oturum düştü: giriş ekranı açık kalır
+    ready = true;
     authEl.hidden = true; authPass.value = ""; authMsgKey = "";
     document.body.classList.remove("auth-wait"); lockApp(false);
     return true;
   }
   // Eski sürümden kalan cihaz kayıtlarını hesaba aktarır. Sunucu kabul edene kadar cihazdan silinmez.
   async function importLocal() {
+    syncSeq++;  // aktarım belleği değiştirir: sürmekte olan bir okuma bunu geri almasın
     let authLost = false;
     let rawFavs = null, rawChats = null;
     try { rawFavs = JSON.parse(localStorage.getItem("izm:favs") || "null"); } catch {}
@@ -1456,7 +1466,7 @@
   authLang.addEventListener("change", () => { store.set("lang", authLang.value); setLang(authLang.value); });
   document.getElementById("logout").addEventListener("click", async () => {
     try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
-    cloud.email = null; cloud.favs = null; cloud.chats = []; pending.clear(); favs = loadFavs(); saveOk = true;
+    ready = false; cloud.email = null; cloud.favs = null; cloud.chats = []; pending.clear(); favs = loadFavs(); saveOk = true;
     newChat(); refreshStars(); drawDrawer(); showAuth("");
   });
 
