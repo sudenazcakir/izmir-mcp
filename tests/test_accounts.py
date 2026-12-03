@@ -218,3 +218,11 @@ async def test_wrong_password_does_not_trip_breaker():
     for _ in range(5):
         assert await auth.sign_in("a@b.co", "yanlis-sifre") is None
     assert breakers.health(SOURCE_AUTH).state == BreakerState.CLOSED
+
+
+def test_password_max_is_bytes():
+    assert valid_password("a" * 72)
+    assert not valid_password("a" * 73)
+    assert valid_password("ş" * 36)  # 72 bayt
+    assert not valid_password("ş" * 37)  # 37 karakter ama 74 bayt: Supabase reddeder
+    assert not valid_password("ş" * 7)  # alt sınır karakterle

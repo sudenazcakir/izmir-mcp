@@ -236,3 +236,31 @@ def test_chat_rate_limit_per_user(env):
             return tc.post("/api/chat", json=ASK, headers={**ORIGIN, "Cookie": f"izm_session={token}"}).status_code
 
         assert [ask(a), ask(a), ask(b)] == [200, 429, 200]
+
+
+def test_chat_rate_limit_per_ip(env):
+    """Tek IP çok hesap açarak toplam bütçeyi tüketemez: IP başına kullanıcı sınırının CHAT_IP_FACTOR katı."""
+    from izmir_mcp.web import CHAT_IP_FACTOR
+
+    with env.make(chat_rate_limit=1) as tc:
+        tokens = []
+        for i in range(CHAT_IP_FACTOR + 1):
+            tc.cookies.clear()
+            register(tc, email=f"u{i}@example.com")
+            tokens.append(tc.cookies.get("izm_session"))
+        tc.cookies.clear()
+
+        def ask(token, ip="203.0.113.7"):
+            headers = {**ORIGIN, "Cookie": f"izm_session={token}", "X-Forwarded-For": ip}
+            return tc.post("/api/chat", json=ASK, headers=headers).status_code
+
+        codes = [ask(t) for t in tokens]
+        assert codes == [200] * CHAT_IP_FACTOR + [429]
+        assert ask(tokens[-1], ip="198.51.100.9") == 200  # başka IP'den aynı kullanıcı sorabilir
+
+
+def test_deeply_nested_json_is_400(env):
+    with env.make() as tc:
+        body = "[" * 100_000 + "]" * 100_000
+        r = tc.post("/api/auth/login", content=body, headers={**ORIGIN, "Content-Type": "application/json"})
+        assert r.status_code == 400

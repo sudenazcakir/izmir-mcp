@@ -239,6 +239,9 @@ class Budget:
         return True
 
 
+CHAT_IP_FACTOR = 3  # bir IP'den 10 dakikada en fazla 3 kullanıcılık soru
+
+
 def client_ip(request: Request) -> str:
     """İstemci IP'si: X-Forwarded-For'un SON değeri.
 
@@ -602,7 +605,7 @@ async def read_json(request: Request) -> Any:
             raise BadRequest(413, "İstek çok büyük.", "too_large")
     try:
         return json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: aşırı iç içe JSON
         raise BadRequest(400, "Geçersiz istek.", "bad_request") from None
 
 
@@ -617,6 +620,9 @@ def create_app(
     if client is None and settings.anthropic_api_key:
         client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, max_retries=2, timeout=60)
     limiter = RateLimiter(settings.chat_rate_limit, settings.chat_global_rate_limit)  # kullanıcı başına
+    # IP başına da sınır: kayıt anında olduğundan tek IP çok hesap açıp toplam bütçeyi tüketemesin.
+    # Kullanıcı sınırının birkaç katı: aynı ağı paylaşan (ör. okul Wi-Fi'ı) birkaç kişi birbirini engellemesin.
+    ip_limiter = RateLimiter(settings.chat_rate_limit * CHAT_IP_FACTOR, settings.chat_global_rate_limit * 50)
     auth_limiter = RateLimiter(settings.auth_rate_limit, settings.auth_rate_limit * 50)
     if auth is None and accounts is None and settings.accounts_configured:
         auth = acc.SupabaseAuth(settings.supabase_url or "", settings.supabase_anon_key or "")
@@ -839,11 +845,11 @@ def create_app(
         session = await session_of(request)
         if isinstance(session, Response):
             return session
-        if not limiter.allow(session.user_id):
+        if not ip_limiter.allow(client_ip(request)) or not limiter.allow(session.user_id):
             return JSONResponse({"error": "Çok fazla soru sordun, birkaç dakika sonra tekrar dene."}, status_code=429)
         try:
             body = await request.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None
         history = clean_history(body.get("messages") if isinstance(body, dict) else None)
         if history is None:
@@ -879,7 +885,7 @@ def create_app(
             return JSONResponse({"error": "Çok sık yenilendi, biraz bekle."}, status_code=429)
         try:
             body = await request.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None
         stops = signer.verify(body.get("token") if isinstance(body, dict) else None)
         if not stops:
