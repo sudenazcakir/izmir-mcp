@@ -92,8 +92,16 @@ class CircuitBreakers:
             h.opened_at = _monotonic()
 
     def record_rate_limited(self, source: str, error: str) -> None:
-        """Kaynak 429 döndü: ayakta ama sınıra takıldık. Durumda hata olarak görünsün, devreyi açmasın."""
+        """Kaynak 429 döndü: ayakta ama sınıra takıldık. Durumda hata olarak görünsün, devreyi açmasın.
+
+        Yarı açık denemede 429 gelirse kaynak cevap veriyor demektir: devre kapanır, yoksa her seferde yalnız tek
+        isteğe izin verilip diğerleri "kapalı" hatası alırdı.
+        """
         h = self.health(source)
+        if h.state == BreakerState.HALF_OPEN:
+            h.state = BreakerState.CLOSED
+            h.consecutive_failures = 0
+            h.opened_at = None
         h.last_failure_at = datetime.now(UTC)
         h.last_error = error
         h.trial_in_flight = False

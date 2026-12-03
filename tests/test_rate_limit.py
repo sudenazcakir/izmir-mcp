@@ -95,3 +95,19 @@ async def test_eshot_429_is_visible_in_source_status(seq):
     st = tools._status_of("ESHOT")
     assert st.state == "degraded" and "429" in (st.last_error or "")
     assert st.consecutive_failures == 0
+
+
+async def test_429_during_half_open_trial_closes_breaker(seq, monkeypatch):
+    from izmir_mcp import breaker
+    from izmir_mcp.breaker import breakers
+
+    statuses, _ = seq
+    for _ in range(3):
+        breakers.record_failure("ESHOT", "boom")
+    assert not breakers.allow("ESHOT")
+    t = breaker._monotonic() + get_settings().breaker_cooldown_seconds + 1
+    monkeypatch.setattr(breaker, "_monotonic", lambda: t)
+    statuses[:] = [429, 429]
+    with pytest.raises(SourceFailure):
+        await eshot.approaching_buses("41100", retries=0)
+    assert breakers.allow("ESHOT") and breakers.allow("ESHOT")  # kapandı: birden çok isteğe izin var

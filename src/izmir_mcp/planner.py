@@ -30,7 +30,7 @@ IZMIR_TZ = timezone(timedelta(hours=3))  # Türkiye 2016'dan beri yaz saati uygu
 MAX_WALK_KM = 1.5  # bir uçtan istasyona/iskeleye en fazla bu kadar kuş uçuşu yürüme
 MAX_WALK_OPTION_KM = 10.0
 BUS_STOP_RADIUS_M = 600
-MAX_BUS_STOPS_PER_END = 3  # uç başına 3 durak: sorgu başına en fazla 6 ESHOT isteği (ESHOT 429 sınırı).
+MAX_BUS_STOPS_PER_END = 3  # uç başına 3 durak: sorgu başına en fazla 6 durak (429 yeniden denemesiyle en çok 12 istek).
 # 6 istek tek dalgada gider: sıraya koymak 429 + yeniden deneme durumunda 12 sn bütçeyi aşardı.
 MAX_BUS_OPTIONS = 3
 DEPARTURES_SHOWN = 3
