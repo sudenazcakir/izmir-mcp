@@ -68,3 +68,16 @@ async def test_other_source_429_still_counts_for_breaker(seq):
         with pytest.raises(SourceFailure):
             await get_json("https://example.test/y", source="Open-Meteo", retries=0)
     assert not breakers.allow("Open-Meteo")
+
+
+async def test_eshot_probe_429_does_not_open_breaker(seq):
+    from izmir_mcp import tools
+    from izmir_mcp.breaker import breakers
+
+    statuses, _ = seq
+    statuses[:] = [429] * 8
+    probe = tools._probes()["ESHOT"]
+    for _ in range(4):
+        with pytest.raises(SourceFailure):
+            await probe()
+    assert breakers.allow("ESHOT")

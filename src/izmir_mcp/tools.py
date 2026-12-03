@@ -483,7 +483,7 @@ def _probes() -> dict[str, object]:
     lat, lon = konak.lat, konak.lon
     probes = {
         eshot.SOURCE: lambda: get_json(f"{base}/api/iztek/duragayaklasanotobusler/{PROBE_STOP_ID}",
-                                       source=eshot.SOURCE, retries=0),
+                                       source=eshot.SOURCE, retries=0, retry_on_429=True),
         eshot.SOURCE_STOPS: lambda: get_json(
             f"{base}/api/ibb/cbs/noktayayakinduraklar", source=eshot.SOURCE_STOPS, retries=0,
             params={"x": f"{lon:.6f}", "y": f"{lat:.6f}", "inCoordSys": "EPSG:4326", "outCoordSys": "EPSG:4326"}),
