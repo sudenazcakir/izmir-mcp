@@ -296,3 +296,13 @@ def test_dest_tokens_need_every_distinctive_word():
     assert tokens <= set(planner._to_part("KONAK - EGE ÜNİVERSİTESİ").split())
     deu = TripPoint(query="x", name="Dokuz Eylül Üniversitesi Hastanesi", kind="metro", lat=38.39, lon=27.04)
     assert not planner._dest_tokens(deu) <= set(planner._to_part("KONAK - TEPECİK HASTANESİ").split())
+
+
+def test_numbered_places_do_not_match_each_other():
+    from izmir_mcp.models import TripPoint
+
+    evka3 = planner._dest_tokens(TripPoint(query="Evka 3", name="Evka - 3", kind="metro", lat=38.47, lon=27.23))
+    assert evka3 == {"evka", "3"}
+    assert not evka3 <= set(planner._to_part("KONAK - EVKA-1").split())
+    assert evka3 <= set(planner._to_part("KONAK - EVKA-3").split())
+    assert evka3 <= set(planner._to_part("Tınaztepe - Evka 3 Metro").split())
