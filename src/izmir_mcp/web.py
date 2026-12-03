@@ -755,8 +755,11 @@ def create_app(
             try:
                 await accounts.delete_session(token)
             except Exception as e:
+                # Veritabanı satırı kalsa da bu tarayıcıdaki çerez her durumda silinir (ortak bilgisayar).
                 log.warning("logout failed: %s", type(e).__name__)
-                return JSONResponse(ACCOUNTS_DOWN, status_code=503)
+                failed = JSONResponse(ACCOUNTS_DOWN, status_code=503)
+                clear_session(failed)
+                return failed
         resp = Response(status_code=204)
         clear_session(resp)
         return resp

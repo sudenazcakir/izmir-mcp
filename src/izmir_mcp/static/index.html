@@ -645,8 +645,9 @@
         stopMine(); box._status("live10", true); return;
       }
       try {
-        const res = await fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
+        const res = await fetch("/api/live", { method: "POST", headers: acctHeaders({ "Content-Type": "application/json" }, "/api/live"),
           body: JSON.stringify({ token: live.token }) });
+        if (accountChanged(res, "/api/live")) { stopMine(); return; }
         if (stopped) return;
         if (res.status === 401) { stopMine(); box._status("liveExpired", true); showAuth("a_auth_required"); return; }
         if (res.status === 403) {
@@ -744,13 +745,21 @@
   const cloud = { email: null, favs: null, chats: [] };
   // Eski sürümün cihazda tuttuğu favoriler ve sohbetler (izm:favs, izm:chats) girişten sonra hesaba aktarılır,
   // ancak sunucu kabul edince silinir (importLocal).
+  // Bu sayfanın hesabı: başka sekmede hesap değiştiyse (çerez ortak) sunucu 409 account_changed döner,
+  // sayfa yenilenir ve eski hesabın verisi yeni hesaba yazılmaz. Giriş/kayıt yollarına eklenmez.
+  function acctHeaders(h, path) {
+    if (cloud.email && !path.startsWith("/api/auth/")) h["X-Account"] = encodeURIComponent(cloud.email);
+    return h;
+  }
+  function accountChanged(res, path) {
+    if (res.status !== 409 || path.startsWith("/api/auth/")) return false;
+    location.reload(); return true;
+  }
   async function api(path, method, body) {
-    const headers = body === undefined ? {} : { "Content-Type": "application/json" };
-    // Bu sayfanın hesabı: başka sekmede hesap değiştiyse sunucu 409 döner, eski veri yeni hesaba yazılmaz.
-    if (cloud.email && !path.startsWith("/api/auth/")) headers["X-Account"] = encodeURIComponent(cloud.email);
+    const headers = acctHeaders(body === undefined ? {} : { "Content-Type": "application/json" }, path);
     const res = await fetch(path, { method: method || "GET", headers,
       body: body === undefined ? undefined : JSON.stringify(body) });
-    if (res.status === 409) { location.reload(); throw new Error("account changed"); }
+    if (accountChanged(res, path)) throw new Error("account changed");
     if (res.status === 401 && !path.startsWith("/api/auth/")) showAuth("a_auth_required");
     return res;
   }
@@ -1263,9 +1272,10 @@
     let netDown = false;
     try {
       const res = await fetch("/api/chat", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: acctHeaders({ "Content-Type": "application/json" }, "/api/chat"),
         body: JSON.stringify({ messages: history.slice(-12), lang, ...(userLoc ? { location: userLoc } : {}) }),
       }).catch(err => { netDown = true; throw err; });
+      if (accountChanged(res, "/api/chat")) return;
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) showAuth("a_auth_required");
       if (myGen !== gen) return;  // kullanıcı bu arada başka sohbete geçti: cevabı oraya yazma

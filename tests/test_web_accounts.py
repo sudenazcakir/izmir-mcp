@@ -297,3 +297,19 @@ def test_account_header_mismatch_is_409(env):
         assert tc.get("/api/data", headers={"X-Account": "a%40example.com"}).status_code == 409
         ok = tc.put("/api/favs", json={"favs": {}}, headers={**ORIGIN, "X-Account": "B%40example.com"})
         assert ok.status_code == 204
+
+
+def test_logout_clears_cookie_even_if_db_fails(env, monkeypatch):
+    """Veritabanı hatasında bile çerez silinir: ortak bilgisayarda sonraki kişi hesaba giremez."""
+    with env.make() as tc:
+        register(tc)
+        assert tc.cookies.get("izm_session")
+
+        async def boom(token):
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(env.store, "delete_session", boom)
+        r = tc.post("/api/auth/logout", headers=ORIGIN)
+        assert r.status_code == 503
+        assert "izm_session=" in r.headers.get("set-cookie", "")
+        assert not tc.cookies.get("izm_session")
