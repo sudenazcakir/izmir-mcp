@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import math
@@ -240,10 +241,19 @@ class Budget:
 
 
 def client_ip(request: Request) -> str:
-    """İstemci IP'si: X-Forwarded-For'un SON değeri.
+    """İstemci IP'si (hız sınırları için).
 
-    Render'ın proxy'si gerçek bağlantı IP'sini listenin sonuna ekler; öndeki değerleri istemci kendisi yazabilir.
+    Render'ın önünde Cloudflare var ve gerçek istemci adresini CF-Connecting-IP (ya da True-Client-IP) başlığında
+    verir; istemcinin kendi yazdığı değeri Cloudflare ezer. X-Forwarded-For'un son değeri ise istekten isteğe değişen
+    bir proxy adresi olabiliyor (3 Aralık canlı testi), öndeki değerleri de istemci kendisi yazabilir. Cloudflare
+    başlığı yoksa ya da IP değilse eski yola (X-Forwarded-For'un son değeri) düşer.
     """
+    for header in ("cf-connecting-ip", "true-client-ip"):
+        value = request.headers.get(header, "").strip()
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError:
+            continue
     fwd = request.headers.get("x-forwarded-for")
     if fwd:
         last = fwd.split(",")[-1].strip()
